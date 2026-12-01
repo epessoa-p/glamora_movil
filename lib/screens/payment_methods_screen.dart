@@ -51,7 +51,8 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
   }
 
   Future<void> _open([Map<String, dynamic>? method]) async {
-    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PaymentMethodFormScreen(method: method)));
+    final accounts = ((_data?['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PaymentMethodFormScreen(method: method, accounts: accounts)));
     if (saved == true) _load();
   }
 
@@ -98,6 +99,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                                   if (m['is_system'] == true) const StatusPill(label: 'Siempre habilitado', color: Brand.success),
                                   if (m['is_default'] == true) const StatusPill(label: 'Predeterminada', color: Brand.primary),
                                   if (m['affects_cash'] == true && m['is_system'] != true) const StatusPill(label: 'Cuenta como efectivo', color: Brand.success),
+                                  if (m['account'] != null) StatusPill(label: '→ ${m['account']}', color: Brand.primary),
                                   if (!active) const StatusPill(label: 'Inactivo', color: Brand.danger),
                                 ]),
                               ),
@@ -112,9 +114,12 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
 /// Crear o editar una forma de pago.
 class PaymentMethodFormScreen extends StatefulWidget {
-  const PaymentMethodFormScreen({super.key, this.method});
+  const PaymentMethodFormScreen({super.key, this.method, this.accounts = const []});
 
   final Map<String, dynamic>? method;
+
+  /// Cuentas de Tesorería que pueden ser destino: [{id, name}].
+  final List<Map<String, dynamic>> accounts;
 
   @override
   State<PaymentMethodFormScreen> createState() => _PaymentMethodFormScreenState();
@@ -127,6 +132,7 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
   late bool _affectsCash = widget.method?['affects_cash'] == true;
   late bool _isDefault = widget.method?['is_default'] == true;
   late bool _active = widget.method?['active'] != false;
+  late int? _accountId = (widget.method?['financial_account_id'] as num?)?.toInt();
   bool _saving = false;
   Map<String, String> _fieldErrors = const {};
   String? _error;
@@ -156,6 +162,8 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
       if (_editing) 'code': widget.method!['code'],
       'icon': _icon,
       'affects_cash': _affectsCash,
+      // Lo que cuenta como efectivo está en el cajón: no va a ninguna cuenta.
+      'financial_account_id': _affectsCash || _system ? null : _accountId,
       'is_default': _isDefault,
       'active': _active,
       'sort_order': int.tryParse(_order.text.trim()) ?? 0,
@@ -208,6 +216,25 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
           subtitle: Text(_system ? 'El efectivo está siempre habilitado y siempre se cuenta' : 'Entra al conteo del cierre de caja'),
           onChanged: _saving || _system ? null : (v) => setState(() => _affectsCash = v),
         ),
+        if (!_affectsCash && !_system) ...[
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int?>(
+            initialValue: widget.accounts.any((a) => (a['id'] as num).toInt() == _accountId) ? _accountId : null,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Cuenta destino',
+              helperText: 'Lo cobrado con esta forma se registra al momento en esa cuenta (p. ej. QR → Banco)',
+              helperMaxLines: 2,
+              errorText: _fieldErrors['financial_account_id'],
+            ),
+            items: [
+              const DropdownMenuItem<int?>(value: null, child: Text('Ninguna: queda solo en la caja')),
+              for (final a in widget.accounts) DropdownMenuItem<int?>(value: (a['id'] as num).toInt(), child: Text('${a['name']}')),
+            ],
+            onChanged: _saving ? null : (v) => setState(() => _accountId = v),
+          ),
+          const SizedBox(height: 8),
+        ],
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: _isDefault,

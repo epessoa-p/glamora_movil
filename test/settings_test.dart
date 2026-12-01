@@ -54,8 +54,9 @@ void main() {
     ..on('GET /payment-methods', {
       'methods': [
         {'id': 6, 'name': 'Efectivo', 'code': 'efectivo', 'is_system': true, 'icon': 'bi-cash-coin', 'affects_cash': true, 'is_default': true, 'active': true, 'sort_order': 10},
-        {'id': 9, 'name': 'QR', 'code': 'qr', 'icon': 'bi-qr-code', 'affects_cash': false, 'is_default': false, 'active': false, 'sort_order': 40},
+        {'id': 9, 'name': 'QR', 'code': 'qr', 'icon': 'bi-qr-code', 'affects_cash': false, 'is_default': false, 'active': false, 'sort_order': 40, 'financial_account_id': 3, 'account': 'BANCO'},
       ],
+      'accounts': [{'id': 3, 'name': 'BANCO'}, {'id': 4, 'name': 'CAJA CHICA'}],
       'can': {'create': true, 'edit': true, 'close_settings': true},
       'close': {'mode': 'monto', 'modes': [], 'bills': [200, 100, 50, 20, 10], 'coins': [5, 2, 1, 0.5, 0.2, 0.1]},
     })
@@ -213,6 +214,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('QR'));
     await tester.pumpAndSettle();
+    await reveal(tester, find.widgetWithText(SwitchListTile, 'Activa'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(SwitchListTile, 'Activa'));
     await tester.pumpAndSettle();
     await reveal(tester, find.text('Guardar cambios'));
@@ -243,6 +246,49 @@ testWidgets('formas de pago: el efectivo no se desactiva ni deja de contar', (te
     final sent = fake.body('PUT /payment-methods/6');
     expect(sent['active'], true);
     expect(sent['affects_cash'], true);
+    expect(sent['financial_account_id'], isNull);
+    expect(find.text('Cuenta destino'), findsNothing, reason: 'el efectivo está en el cajón');
+  });
+
+  testWidgets('formas de pago: cuenta destino (QR → BANCO)', (tester) async {
+    final fake = await start(tester);
+    await openMenu(tester, 'Configuración');
+    await tester.tap(find.text('Formas de pago'));
+    await tester.pumpAndSettle();
+    expect(find.text('→ BANCO'), findsOneWidget);
+
+    await tester.tap(find.text('QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cuenta destino'), findsOneWidget);
+    expect(find.text('BANCO'), findsOneWidget);
+    await tester.tap(find.text('BANCO'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CAJA CHICA').last);
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Guardar cambios'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar cambios'));
+    await tester.pumpAndSettle();
+    expect(fake.body('PUT /payment-methods/9')['financial_account_id'], 4);
+  });
+
+  testWidgets('formas de pago: si cuenta como efectivo no lleva cuenta destino', (tester) async {
+    final fake = await start(tester);
+    await openMenu(tester, 'Configuración');
+    await tester.tap(find.text('Formas de pago'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('QR'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Cuenta como efectivo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cuenta destino'), findsNothing);
+    await reveal(tester, find.text('Guardar cambios'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar cambios'));
+    await tester.pumpAndSettle();
+    final sent = fake.body('PUT /payment-methods/9');
+    expect(sent['affects_cash'], true);
+    expect(sent['financial_account_id'], isNull);
   });
 
   testWidgets('cierre de caja: elegir billetes y monedas y su lista', (tester) async {
