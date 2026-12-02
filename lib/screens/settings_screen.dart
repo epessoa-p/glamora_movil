@@ -8,6 +8,7 @@ import '../session.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'branches_screen.dart';
+import 'catalog_online_screen.dart';
 import 'payment_methods_screen.dart';
 import 'staff_schedules_screen.dart';
 
@@ -25,6 +26,8 @@ class SettingsScreen extends StatelessWidget {
           (title: 'Horarios', detail: 'Turnos semanales del personal', icon: Icons.schedule_outlined, color: const Color(0xFF0EA5E9), screen: const StaffSchedulesScreen()),
         if (me.can('payment_methods_view'))
           (title: 'Formas de pago', detail: 'Cómo cobras y cómo se cuenta al cerrar caja', icon: Icons.credit_card_outlined, color: const Color(0xFF10B981), screen: const PaymentMethodsScreen()),
+        if (me.can('services_view'))
+          (title: 'Catálogo en línea', detail: 'Página pública, QR y PDF para tus clientes', icon: Icons.qr_code_2, color: const Color(0xFFA855F7), screen: const CatalogOnlineScreen()),
       ];
 
   /// El menú muestra «Configuración» solo si hay al menos un cuadro.

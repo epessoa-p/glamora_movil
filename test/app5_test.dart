@@ -140,6 +140,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Crear'));
     await tester.pumpAndSettle();
     expect(find.text('UÑAS'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Crear servicio'), 200, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first); // el formulario tiene imagen al final
     await tester.tap(find.text('Crear servicio'));
     await tester.pumpAndSettle();
 
@@ -154,7 +155,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Editar servicio'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Precio'), '95');
+    // El formulario tiene la imagen al final: se desplaza antes de cada toque.
+    await tester.scrollUntilVisible(find.text('Activo'), 200, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first);
+    await tester.ensureVisible(find.text('Activo'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Activo'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Guardar cambios'), 200, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first);
+    await tester.ensureVisible(find.text('Guardar cambios'));
+    // El aviso «Servicio creado» tapa el pie de la pantalla.
+    tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first).clearSnackBars();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Guardar cambios'));
     await tester.pumpAndSettle();
     final put = jsonDecode(fake.last('PUT /services/5').body) as Map<String, dynamic>;

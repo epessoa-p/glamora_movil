@@ -1,3 +1,6 @@
+import java.util.Properties
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -29,11 +32,34 @@ android {
         versionName = flutter.versionName
     }
 
+    // Firma de publicación (Play Store): android/key.properties + el .jks.
+    // Ninguno de los dos va al repositorio (ver .gitignore y PUBLICAR-PLAY-STORE.md).
+    val keystoreFile = rootProject.file("key.properties")
+    val keystore = Properties()
+    if (keystoreFile.exists()) {
+        keystore.load(FileInputStream(keystoreFile))
+    }
+
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            create("release") {
+                keyAlias = keystore["keyAlias"] as String
+                keyPassword = keystore["keyPassword"] as String
+                storeFile = file(keystore["storeFile"] as String)
+                storePassword = keystore["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Con key.properties firma con la clave propia; sin él, con la de
+            // debug (sirve para probar, pero Play Store lo rechaza).
+            signingConfig = if (keystoreFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

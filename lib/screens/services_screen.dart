@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../api/api_client.dart';
@@ -113,6 +115,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                                 ].join(' · ');
                                 return ListTile(
                                   enabled: true,
+                                  leading: ServiceThumb(url: s['image_url'] as String?, dimmed: !active),
                                   title: Text('${s['name']}', style: TextStyle(fontWeight: FontWeight.w600, color: active ? null : muted)),
                                   subtitle: sub.isEmpty ? null : Text(sub, style: TextStyle(color: active ? null : muted)),
                                   trailing: Text(money(_n(s['price']), cur), style: TextStyle(fontWeight: FontWeight.w800, color: active ? null : muted)),
@@ -147,6 +150,11 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
   late final List<Map<String, dynamic>> _categories = [...widget.categories];
   late int? _categoryId = (widget.service?['category'] as Map?)?['id'] as int?;
   late bool _active = widget.service?['active'] != false;
+  late bool _inCatalog = widget.service?['show_in_catalog'] != false;
+  late final String? _imageUrl = widget.service?['image_url'] as String?;
+  Uint8List? _pickedBytes;
+  String? _pickedName;
+  bool _removeImage = false;
   bool _saving = false;
   Map<String, String> _fieldErrors = const {};
   String? _error;
@@ -207,6 +215,52 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
     }
   }
 
+  Future<void> _pickImage() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Elegir de la galería'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+          ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Tomar foto'), onTap: () => Navigator.pop(context, ImageSource.camera)),
+        ]),
+      ),
+    );
+    if (source == null || !mounted) return;
+    final file = await imagePicker(source);
+    if (file == null || !mounted) return;
+    final bytes = await file.readAsBytes();
+    if (bytes.length > 5 * 1024 * 1024) {
+      if (mounted) showMessage(context, 'La imagen puede pesar hasta 5 MB.', error: true);
+      return;
+    }
+    setState(() {
+      _pickedBytes = bytes;
+      _pickedName = file.name;
+      _removeImage = false;
+    });
+  }
+
+  void _clearImage() => setState(() {
+        _pickedBytes = null;
+        _pickedName = null;
+        _removeImage = _imageUrl != null;
+      });
+
+  /// Sube o quita la imagen después de guardar el servicio. Devuelve un aviso si falló.
+  Future<String?> _syncImage(int id) async {
+    try {
+      if (_pickedBytes != null) {
+        await _api.upload('/services/$id/image', field: 'image', bytes: _pickedBytes!, filename: _pickedName ?? 'servicio.jpg');
+      } else if (_removeImage) {
+        await _api.delete('/services/$id/image');
+      }
+      return null;
+    } catch (e) {
+      return 'El servicio se guardó, pero la imagen no: ${errorText(e)}';
+    }
+  }
+
   Future<void> _save() async {
     setState(() {
       _saving = true;
@@ -220,11 +274,14 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
       'service_category_id': _categoryId,
       'description': _description.text.trim().isEmpty ? null : _description.text.trim(),
       'active': _active,
+      'show_in_catalog': _inCatalog,
     };
     try {
       final res = _editing ? await _api.put('/services/${widget.service!['id']}', body) : await _api.post('/services', body);
+      final id = (((res as Map)['service'] as Map?)?['id'] as int?) ?? widget.service?['id'] as int?;
+      final imageError = id == null ? null : await _syncImage(id);
       if (!mounted) return;
-      showMessage(context, '${(res as Map)['message']}');
+      showMessage(context, imageError ?? '${res['message']}', error: imageError != null);
       Navigator.pop(context, true);
     } on ApiException catch (e) {
       if (mounted) {
@@ -306,6 +363,14 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(labelText: 'Descripción (opcional)'),
         ),
+        const SizedBox(height: 16),
+        _ImagePickerBox(
+          bytes: _pickedBytes,
+          url: _removeImage ? null : _imageUrl,
+          enabled: !_saving,
+          onPick: _pickImage,
+          onClear: _clearImage,
+        ),
         if (_editing)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -314,6 +379,13 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
             subtitle: const Text('Los inactivos no aparecen para agendar ni cobrar'),
             onChanged: _saving ? null : (v) => setState(() => _active = v),
           ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _inCatalog,
+          title: const Text('Mostrar en el catálogo en línea'),
+          subtitle: const Text('Tus clientes lo ven en el catálogo público y en el PDF'),
+          onChanged: _saving ? null : (v) => setState(() => _inCatalog = v),
+        ),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600))),
         const SizedBox(height: 16),
         FilledButton.icon(
@@ -323,5 +395,99 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
         ),
       ]),
     );
+  }
+}
+
+/// Abre la cámara o la galería. Las pruebas lo reemplazan.
+Future<XFile?> Function(ImageSource source) imagePicker =
+    (source) => ImagePicker().pickImage(source: source, maxWidth: 2000, maxHeight: 2000, imageQuality: 88);
+
+/// Miniatura del servicio en la lista (o un ícono si no tiene imagen).
+class ServiceThumb extends StatelessWidget {
+  const ServiceThumb({super.key, this.url, this.dimmed = false, this.size = 46});
+
+  final String? url;
+  final bool dimmed;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final placeholder = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: Brand.soft.withValues(alpha: .55), borderRadius: BorderRadius.circular(12)),
+      child: Icon(Icons.content_cut, color: Brand.primary.withValues(alpha: .8), size: size * .45),
+    );
+    if (url == null) return Opacity(opacity: dimmed ? .5 : 1, child: placeholder);
+    return Opacity(
+      opacity: dimmed ? .5 : 1,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => placeholder),
+      ),
+    );
+  }
+}
+
+/// Recuadro de la imagen del servicio: vista previa, cambiar y quitar.
+class _ImagePickerBox extends StatelessWidget {
+  const _ImagePickerBox({required this.bytes, required this.url, required this.enabled, required this.onPick, required this.onClear});
+
+  final Uint8List? bytes;
+  final String? url;
+  final bool enabled;
+  final VoidCallback onPick;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasImage = bytes != null || url != null;
+    final empty = Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [Brand.soft.withValues(alpha: .45), Brand.soft], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(Icons.add_a_photo_outlined, color: Brand.primary, size: 34),
+        SizedBox(height: 6),
+        Text('Agregar imagen', style: TextStyle(color: Brand.primary, fontWeight: FontWeight.w700)),
+        SizedBox(height: 2),
+        Text('Se muestra en el catálogo en línea', style: TextStyle(color: Brand.primary, fontSize: 12)),
+      ]),
+    );
+    final Widget preview = bytes != null
+        ? Image.memory(bytes!, fit: BoxFit.cover)
+        : url != null
+            ? Image.network(url!, fit: BoxFit.cover, errorBuilder: (_, _, _) => empty)
+            : empty;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // 4:3, pero sin pasar de 220 px de alto en pantallas anchas.
+      LayoutBuilder(
+        builder: (context, box) => SizedBox(
+          height: (box.maxWidth * 3 / 4).clamp(120.0, 220.0),
+          child: Material(
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(onTap: enabled ? onPick : null, child: SizedBox.expand(child: preview)),
+          ),
+        ),
+      ),
+      if (hasImage)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(children: [
+            Expanded(child: OutlinedButton.icon(onPressed: enabled ? onPick : null, icon: const Icon(Icons.photo_outlined), label: const Text('Cambiar'))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: enabled ? onClear : null,
+                style: OutlinedButton.styleFrom(foregroundColor: Brand.danger),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Quitar'),
+              ),
+            ),
+          ]),
+        ),
+    ]);
   }
 }

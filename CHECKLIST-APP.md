@@ -37,7 +37,7 @@ Leyenda: ✅ hecho · 🟡 parcial / pendiente de verificar · ⬜ por hacer
 | ✅ | Español: calendario, selector de hora y fechas (`flutter_localizations` + `intl`) |
 | ✅ | URL de la API configurable: `--dart-define=API_URL=…` |
 | ✅ | Token guardado cifrado (`flutter_secure_storage`: Keystore / Keychain) |
-| ⬜ | Firma de release Android (keystore propio + `key.properties`); hoy firma con la clave de debug |
+| 🟡 | Firma de release Android: `build.gradle.kts` lista para usar `android/key.properties`; falta crear la clave (ver `PUBLICAR-PLAY-STORE.md`) |
 | ⬜ | Pantalla de arranque nativa con colores de marca (`flutter_native_splash`) |
 | ⬜ | Cuenta de desarrollador: Google Play (pago único) / Apple Developer (anual) |
 
