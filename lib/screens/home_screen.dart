@@ -22,6 +22,7 @@ import 'sales_screen.dart';
 import 'schedule_screen.dart';
 import 'services_screen.dart';
 import 'settings_screen.dart';
+import 'exchange_rates_screen.dart';
 
 /// Colores de cada módulo: los mismos del menú lateral de la web.
 class ModuleColors {
@@ -150,6 +151,7 @@ class _HomeDrawer extends StatelessWidget {
       if (me.can('reminders')) ('Recordatorios', Icons.notifications_active_outlined, ModuleColors.agenda, const RemindersScreen()),
       if (me.can('birthdays')) ('Cumpleaños', Icons.cake_outlined, ModuleColors.marketing, const BirthdaysScreen()),
       if (me.can('schedule')) ('Mi horario', Icons.calendar_month_outlined, ModuleColors.staff, const ScheduleScreen()),
+      if (me.can('exchange_rates')) ('Tipos de cambio', Icons.currency_exchange, ModuleColors.sales, const ExchangeRatesScreen()),
     ];
 
     return Drawer(

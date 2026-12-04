@@ -154,12 +154,19 @@ void main() {
     expect(find.textContaining('Almacén: ALMACÉN CENTRAL'), findsOneWidget);
     await tester.tap(find.text('Nueva'));
     await tester.pumpAndSettle();
+    expect(find.text('Se crea automáticamente con la sucursal.'), findsOneWidget);
+    expect(find.byType(DropdownButtonFormField<int?>), findsNothing, reason: 'el almacén ya no se elige');
     await tester.enterText(find.widgetWithText(TextField, 'Nombre'), 'NORTE');
     await tester.tap(find.text('Crear sucursal'));
     await tester.pumpAndSettle();
     expect(fake.body('POST /branches')['name'], 'NORTE');
-    expect(fake.body('POST /branches')['warehouse_id'], isNull, reason: 'sin elegir: se crea un almacén para la sucursal');
+    expect(fake.body('POST /branches').containsKey('warehouse_id'), isFalse);
     expect(find.widgetWithText(AppBar, 'Sucursales'), findsOneWidget);
+
+    // Al editar se ve su almacén, sin poder cambiarlo.
+    await tester.tap(find.text('CENTRAL'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('branch-warehouse')), matching: find.text('ALMACÉN CENTRAL')), findsOneWidget);
   });
 
   testWidgets('horarios: activar un día copia el horario y se guarda la semana', (tester) async {

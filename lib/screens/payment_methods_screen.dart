@@ -52,7 +52,13 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
   Future<void> _open([Map<String, dynamic>? method]) async {
     final accounts = ((_data?['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>();
-    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PaymentMethodFormScreen(method: method, accounts: accounts)));
+    final currencies = ((_data?['currencies'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PaymentMethodFormScreen(method: method, accounts: accounts, currencies: currencies, baseCurrency: _data?['base_currency'] as String?),
+      ),
+    );
     if (saved == true) _load();
   }
 
@@ -98,6 +104,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                                 child: Wrap(spacing: 6, runSpacing: 4, children: [
                                   if (m['is_system'] == true) const StatusPill(label: 'Siempre habilitado', color: Brand.success),
                                   if (m['is_default'] == true) const StatusPill(label: 'Predeterminada', color: Brand.primary),
+                                  if (m['currency'] != null) StatusPill(label: '${m['currency']}', color: Brand.warning),
                                   if (m['affects_cash'] == true && m['is_system'] != true) const StatusPill(label: 'Cuenta como efectivo', color: Brand.success),
                                   if (m['account'] != null) StatusPill(label: '→ ${m['account']}', color: Brand.primary),
                                   if (!active) const StatusPill(label: 'Inactivo', color: Brand.danger),
@@ -114,12 +121,17 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
 /// Crear o editar una forma de pago.
 class PaymentMethodFormScreen extends StatefulWidget {
-  const PaymentMethodFormScreen({super.key, this.method, this.accounts = const []});
+  const PaymentMethodFormScreen({super.key, this.method, this.accounts = const [], this.currencies = const [], this.baseCurrency});
 
   final Map<String, dynamic>? method;
 
-  /// Cuentas de Tesorería que pueden ser destino: [{id, name}].
+  /// Cuentas de Tesorería que pueden ser destino: [{id, name, currency}].
   final List<Map<String, dynamic>> accounts;
+
+  /// Monedas que acepta el salón: [{code, name}]. Vacía = solo la base (sin selector).
+  final List<Map<String, dynamic>> currencies;
+
+  final String? baseCurrency;
 
   @override
   State<PaymentMethodFormScreen> createState() => _PaymentMethodFormScreenState();
@@ -133,6 +145,7 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
   late bool _isDefault = widget.method?['is_default'] == true;
   late bool _active = widget.method?['active'] != false;
   late int? _accountId = (widget.method?['financial_account_id'] as num?)?.toInt();
+  late String? _currency = widget.method?['currency'] as String? ?? widget.baseCurrency;
   bool _saving = false;
   Map<String, String> _fieldErrors = const {};
   String? _error;
@@ -141,6 +154,14 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
 
   /// Efectivo: siempre habilitado y siempre cuenta como efectivo.
   bool get _system => widget.method?['is_system'] == true;
+
+  /// Con cobros registrados la moneda queda fija.
+  bool get _currencyLocked => widget.method?['currency_locked'] == true || _system;
+
+  /// Solo cuentas de la misma moneda que la forma de pago.
+  List<Map<String, dynamic>> get _accounts => widget.accounts
+      .where((a) => widget.currencies.isEmpty || (a['currency'] ?? widget.baseCurrency) == _currency)
+      .toList();
 
   @override
   void dispose() {
@@ -164,6 +185,7 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
       'affects_cash': _affectsCash,
       // Lo que cuenta como efectivo está en el cajón: no va a ninguna cuenta.
       'financial_account_id': _affectsCash || _system ? null : _accountId,
+      if (widget.currencies.isNotEmpty && !_currencyLocked) 'currency': _currency,
       'is_default': _isDefault,
       'active': _active,
       'sort_order': int.tryParse(_order.text.trim()) ?? 0,
@@ -216,10 +238,38 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
           subtitle: Text(_system ? 'El efectivo está siempre habilitado y siempre se cuenta' : 'Entra al conteo del cierre de caja'),
           onChanged: _saving || _system ? null : (v) => setState(() => _affectsCash = v),
         ),
+        if (widget.currencies.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            initialValue: widget.currencies.any((c) => c['code'] == _currency) ? _currency : null,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Moneda',
+              helperText: _system
+                  ? 'El Efectivo es de la moneda base. Para otra moneda crea, p. ej., «Efectivo USD».'
+                  : _currencyLocked
+                      ? 'Ya tiene cobros: la moneda queda fija'
+                      : 'Se cobra en esta moneda, al tipo de cambio del día',
+              helperMaxLines: 2,
+              errorText: _fieldErrors['currency'],
+            ),
+            items: [
+              for (final c in widget.currencies)
+                DropdownMenuItem(value: '${c['code']}', child: Text('${c['code']} — ${c['name']}${c['code'] == widget.baseCurrency ? ' (base)' : ''}')),
+            ],
+            onChanged: _saving || _currencyLocked
+                ? null
+                : (v) => setState(() {
+                      _currency = v;
+                      if (!_accounts.any((a) => (a['id'] as num).toInt() == _accountId)) _accountId = null;
+                    }),
+          ),
+        ],
         if (!_affectsCash && !_system) ...[
           const SizedBox(height: 8),
           DropdownButtonFormField<int?>(
-            initialValue: widget.accounts.any((a) => (a['id'] as num).toInt() == _accountId) ? _accountId : null,
+            key: ValueKey('acc-$_currency'),
+            initialValue: _accounts.any((a) => (a['id'] as num).toInt() == _accountId) ? _accountId : null,
             isExpanded: true,
             decoration: InputDecoration(
               labelText: 'Cuenta destino',
@@ -229,7 +279,7 @@ class _PaymentMethodFormScreenState extends State<PaymentMethodFormScreen> {
             ),
             items: [
               const DropdownMenuItem<int?>(value: null, child: Text('Ninguna: queda solo en la caja')),
-              for (final a in widget.accounts) DropdownMenuItem<int?>(value: (a['id'] as num).toInt(), child: Text('${a['name']}')),
+              for (final a in _accounts) DropdownMenuItem<int?>(value: (a['id'] as num).toInt(), child: Text('${a['name']}')),
             ],
             onChanged: _saving ? null : (v) => setState(() => _accountId = v),
           ),

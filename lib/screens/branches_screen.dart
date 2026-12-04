@@ -44,7 +44,7 @@ class _BranchesScreenState extends State<BranchesScreen> {
     }
     final saved = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => BranchFormScreen(branch: branch, warehouses: (_data!['warehouses'] as List).cast<Map<String, dynamic>>())),
+      MaterialPageRoute(builder: (_) => BranchFormScreen(branch: branch)),
     );
     if (saved == true) _load();
   }
@@ -102,12 +102,11 @@ class _BranchesScreenState extends State<BranchesScreen> {
   }
 }
 
-/// Crear o editar una sucursal. Sin almacén elegido se crea uno para ella.
+/// Crear o editar una sucursal. Su almacén propio lo crea y lo renombra el servidor.
 class BranchFormScreen extends StatefulWidget {
-  const BranchFormScreen({super.key, this.branch, required this.warehouses});
+  const BranchFormScreen({super.key, this.branch});
 
   final Map<String, dynamic>? branch;
-  final List<Map<String, dynamic>> warehouses;
 
   @override
   State<BranchFormScreen> createState() => _BranchFormScreenState();
@@ -120,7 +119,6 @@ class _BranchFormScreenState extends State<BranchFormScreen> {
   late final _email = TextEditingController(text: '${widget.branch?['email'] ?? ''}');
   late final _address = TextEditingController(text: '${widget.branch?['address'] ?? ''}');
   late final _manager = TextEditingController(text: '${widget.branch?['manager_name'] ?? ''}');
-  late int? _warehouseId = (widget.branch?['warehouse'] as Map?)?['id'] as int?;
   late bool _active = widget.branch?['active'] != false;
   bool _saving = false;
   Map<String, String> _fieldErrors = const {};
@@ -152,7 +150,6 @@ class _BranchFormScreenState extends State<BranchFormScreen> {
       'email': _opt(_email),
       'address': _opt(_address),
       'manager_name': _opt(_manager),
-      'warehouse_id': _warehouseId,
       'active': _active,
     };
     try {
@@ -194,15 +191,14 @@ class _BranchFormScreenState extends State<BranchFormScreen> {
         _field(_phone, 'Teléfono', 'phone', type: TextInputType.phone),
         _field(_email, 'Correo', 'email', type: TextInputType.emailAddress),
         _field(_manager, 'Encargado', 'manager_name', caps: TextCapitalization.words),
-        DropdownButtonFormField<int?>(
-          initialValue: _warehouseId,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: 'Almacén', errorText: _fieldErrors['warehouse_id']),
-          items: [
-            const DropdownMenuItem(value: null, child: Text('Crear uno nuevo para la sucursal')),
-            for (final w in widget.warehouses) DropdownMenuItem(value: w['id'] as int, child: Text('${w['name']}')),
-          ],
-          onChanged: _saving ? null : (v) => setState(() => _warehouseId = v),
+        ListTile(
+          key: const Key('branch-warehouse'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.inventory_2_outlined),
+          title: Text('${(widget.branch?['warehouse'] as Map?)?['name'] ?? 'Almacén propio'}'),
+          subtitle: Text(_editing
+              ? 'Es el almacén de esta sucursal: su nombre y ubicación siguen a los de la sucursal.'
+              : 'Se crea automáticamente con la sucursal.'),
         ),
         if (_editing)
           SwitchListTile(

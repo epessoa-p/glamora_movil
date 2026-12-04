@@ -9,6 +9,7 @@ import '../widgets/common.dart';
 import '../widgets/shell.dart';
 import 'birthdays_screen.dart';
 import 'cash_screen.dart';
+import 'exchange_rates_screen.dart';
 import 'receivables_screen.dart';
 
 /// Panel del día para gerencia: ventas, citas, caja, equipo y cuentas por
@@ -64,6 +65,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
       Text(longDay(DateTime.parse(d['date'] as String)), style: TextStyle(color: muted)),
       const SizedBox(height: 10),
     ];
+
+    // Aviso del día: monedas sin tipo de cambio de hoy (salones multimoneda).
+    final fxMissing = [for (final c in (d['fx_missing'] as List?) ?? const []) '$c'];
+    if (fxMissing.isNotEmpty) {
+      blocks.add(Card(
+        color: Brand.warning.withValues(alpha: .14),
+        child: ListTile(
+          leading: const Icon(Icons.currency_exchange, color: Brand.warning),
+          title: const Text('Confirma el tipo de cambio de hoy', style: TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text('${fxMissing.join(', ')}: sin él no se puede cobrar en esa moneda.'),
+          trailing: me.can('exchange_rates') ? const Icon(Icons.chevron_right) : null,
+          onTap: me.can('exchange_rates')
+              ? () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const ExchangeRatesScreen()));
+                  _load();
+                }
+              : null,
+        ),
+      ));
+      blocks.add(const SizedBox(height: 10));
+    }
 
     final sales = d['sales'] as Map<String, dynamic>?;
     if (sales != null) {

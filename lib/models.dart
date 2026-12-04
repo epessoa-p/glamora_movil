@@ -21,7 +21,7 @@ class Ref {
 }
 
 class Company {
-  const Company({required this.id, required this.name, this.logoUrl, this.primaryColor, this.currencySymbol = 'Bs'});
+  const Company({required this.id, required this.name, this.logoUrl, this.primaryColor, this.currencySymbol = 'Bs', this.currency, this.extraCurrencies = const []});
 
   factory Company.fromJson(Map<String, dynamic> j) => Company(
         id: _int(j['id']),
@@ -29,6 +29,8 @@ class Company {
         logoUrl: _str(j['logo_url']),
         primaryColor: _str(j['primary_color']),
         currencySymbol: _str(j['currency_symbol']) ?? 'Bs',
+        currency: _str(j['currency']),
+        extraCurrencies: [for (final c in (j['extra_currencies'] as List?) ?? const []) '$c'],
       );
 
   final int id;
@@ -36,6 +38,14 @@ class Company {
   final String? logoUrl;
   final String? primaryColor;
   final String currencySymbol;
+
+  /// Código de la moneda base (BOB, USD…).
+  final String? currency;
+
+  /// Monedas en que el salón también cobra (multimoneda). Vacía = solo la base.
+  final List<String> extraCurrencies;
+
+  bool get isMultiCurrency => extraCurrencies.isNotEmpty;
 }
 
 class UserInfo {

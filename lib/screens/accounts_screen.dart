@@ -52,8 +52,11 @@ class _AccountsTabState extends State<AccountsTab> {
 
   List<Map<String, dynamic>> get _types => ((_data?['types'] as List?) ?? const []).cast<Map<String, dynamic>>();
 
+  /// Monedas que acepta el salón (la base primero). Vacía = solo la base.
+  List<Map<String, dynamic>> get _currencies => ((_data?['currencies'] as List?) ?? const []).cast<Map<String, dynamic>>();
+
   Future<void> _create() async {
-    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => AccountFormScreen(types: _types)));
+    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => AccountFormScreen(types: _types, currencies: _currencies)));
     if (saved == true) _load();
   }
 
@@ -101,7 +104,7 @@ class _AccountsTabState extends State<AccountsTab> {
                         title: '${a['name']}',
                         tags: ['${a['type_label']}', if (a['active'] != true) 'Inactiva'],
                         dimmed: a['active'] != true,
-                        subtitle: [money(_n(a['balance']), cur), if (a['bank_name'] != null) '${a['bank_name']}'].join(' · '),
+                        subtitle: [money(_n(a['balance']), '${a['currency_symbol'] ?? cur}'), if (a['bank_name'] != null) '${a['bank_name']}'].join(' · '),
                         onTap: () => _open(a),
                       ),
                   ]),
@@ -189,7 +192,8 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
   Widget build(BuildContext context) {
     final a = _a;
     final can = (a?['can'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final cur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    // Cada cuenta en su moneda (las de otra moneda traen su símbolo).
+    final cur = '${a?['currency_symbol'] ?? context.read<Session>().me?.company.currencySymbol ?? 'Bs'}';
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final movements = ((a?['movements'] as List?) ?? const []).cast<Map<String, dynamic>>();
     final active = a?['active'] == true;
@@ -279,10 +283,13 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
 
 /// Alta o edición de una cuenta. El saldo inicial solo se pone al crearla.
 class AccountFormScreen extends StatefulWidget {
-  const AccountFormScreen({super.key, this.account, required this.types});
+  const AccountFormScreen({super.key, this.account, required this.types, this.currencies = const []});
 
   final Map<String, dynamic>? account;
   final List<Map<String, dynamic>> types;
+
+  /// Monedas que acepta el salón: [{code, name}], la base primero. Vacía = sin selector.
+  final List<Map<String, dynamic>> currencies;
 
   @override
   State<AccountFormScreen> createState() => _AccountFormScreenState();
@@ -295,6 +302,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
   final _initial = TextEditingController();
   late String _type = widget.account?['type'] as String? ?? 'caja_chica';
   late bool _active = widget.account?['active'] != false;
+  late String? _currency = widget.account?['currency'] as String? ?? (widget.currencies.isEmpty ? null : '${widget.currencies.first['code']}');
   String? _error;
   Map<String, String> _fieldErrors = const {};
   bool _saving = false;
@@ -325,6 +333,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
       'account_number': _opt(_number),
       if (_editing) 'active': _active,
       if (!_editing) 'initial_amount': double.tryParse(_initial.text.replaceAll(',', '.')),
+      if (widget.currencies.isNotEmpty && widget.account?['currency_locked'] != true) 'currency': _currency,
     };
     try {
       final res = _editing ? await api.put('/accounts/${widget.account!['id']}', body) : await api.post('/accounts', body);
@@ -345,7 +354,9 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    final baseCur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    // El monto inicial va en la moneda de la cuenta.
+    final cur = widget.currencies.isEmpty || _currency == widget.currencies.first['code'] ? baseCur : (_currency ?? baseCur);
     final usesBank = _type == 'banco' || _type == 'billetera';
     return Scaffold(
       appBar: AppBar(title: Text(_editing ? 'Editar cuenta' : 'Nueva cuenta')),
@@ -365,6 +376,23 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
           items: [for (final t in widget.types) DropdownMenuItem(value: '${t['code']}', child: Text('${t['label']}'))],
           onChanged: _saving ? null : (v) => setState(() => _type = v ?? _type),
         ),
+        if (widget.currencies.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: widget.currencies.any((c) => c['code'] == _currency) ? _currency : null,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Moneda',
+              helperText: widget.account?['currency_locked'] == true ? 'Tiene movimientos: la moneda queda fija' : 'El saldo se lleva en esta moneda (p. ej. una billetera en USDT)',
+              errorText: _fieldErrors['currency'],
+            ),
+            items: [
+              for (final (i, c) in widget.currencies.indexed)
+                DropdownMenuItem(value: '${c['code']}', child: Text('${c['code']} — ${c['name']}${i == 0 ? ' (base)' : ''}')),
+            ],
+            onChanged: _saving || widget.account?['currency_locked'] == true ? null : (v) => setState(() => _currency = v),
+          ),
+        ],
         if (usesBank) ...[
           const SizedBox(height: 12),
           TextField(controller: _bank, enabled: !_saving, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Banco o billetera (opcional)')),

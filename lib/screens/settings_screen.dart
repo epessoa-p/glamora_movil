@@ -282,6 +282,7 @@ class _CompanySettingsScreenState extends State<CompanySettingsScreen> {
                   _field(_email, 'Correo', 'email', type: TextInputType.emailAddress),
                   _field(_address, 'Dirección', 'address', caps: TextCapitalization.sentences),
                   _field(_description, 'Descripción', 'description', maxLines: 3, caps: TextCapitalization.sentences),
+                  if (d['region'] is Map) _RegionCard(region: (d['region'] as Map).cast<String, dynamic>()),
                   const SizedBox(height: 4),
                   Text('Colores de la marca', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 10),
@@ -295,6 +296,55 @@ class _CompanySettingsScreenState extends State<CompanySettingsScreen> {
                       label: const Text('Guardar cambios'),
                     ),
                 ]),
+    );
+  }
+}
+
+/// País, zona horaria y moneda del salón: solo lectura (los cambia el
+/// administrador de la plataforma, porque afectan lo ya registrado).
+class _RegionCard extends StatelessWidget {
+  const _RegionCard({required this.region});
+
+  final Map<String, dynamic> region;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    Widget row(IconData icon, String label, String value, [String? detail]) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 20, color: Brand.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: TextStyle(color: muted, fontSize: 12.5)),
+                Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (detail != null) Text(detail, style: TextStyle(color: muted, fontSize: 12.5)),
+              ]),
+            ),
+          ]),
+        );
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Expanded(child: Text('País, zona horaria y moneda', style: TextStyle(fontWeight: FontWeight.w800))),
+            Icon(Icons.lock_outline, size: 18, color: muted),
+          ]),
+          const SizedBox(height: 6),
+          row(Icons.flag_outlined, 'País', '${region['country'] ?? 'Sin indicar'}'),
+          row(Icons.schedule_outlined, 'Zona horaria', '${region['timezone']}', 'Hora del salón: ${region['now']}'),
+          row(Icons.payments_outlined, 'Moneda', '${region['currency']} (${region['symbol']})'),
+          const SizedBox(height: 6),
+          Text(
+            'Los configura el administrador de la plataforma, porque cambiarlos afecta las ventas, la caja y los reportes ya registrados.',
+            style: TextStyle(color: muted, fontSize: 12.5),
+          ),
+        ]),
+      ),
     );
   }
 }
