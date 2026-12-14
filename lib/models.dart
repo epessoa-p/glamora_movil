@@ -21,16 +21,18 @@ class Ref {
 }
 
 class Company {
-  const Company({required this.id, required this.name, this.logoUrl, this.primaryColor, this.currencySymbol = 'Bs', this.currency, this.extraCurrencies = const []});
+  const Company({required this.id, required this.name, this.logoUrl, this.primaryColor, this.currencySymbol = '', this.currency, this.extraCurrencies = const [], this.amountStep = 0.01, this.amountStepHint = ''});
 
   factory Company.fromJson(Map<String, dynamic> j) => Company(
         id: _int(j['id']),
         name: _str(j['name']) ?? '',
         logoUrl: _str(j['logo_url']),
         primaryColor: _str(j['primary_color']),
-        currencySymbol: _str(j['currency_symbol']) ?? 'Bs',
+        currencySymbol: _str(j['currency_symbol']) ?? '',
         currency: _str(j['currency']),
         extraCurrencies: [for (final c in (j['extra_currencies'] as List?) ?? const []) '$c'],
+        amountStep: j['amount_step'] == null ? 0.01 : _num(j['amount_step']),
+        amountStepHint: _str(j['amount_step_hint']) ?? '',
       );
 
   final int id;
@@ -46,6 +48,12 @@ class Company {
   final List<String> extraCurrencies;
 
   bool get isMultiCurrency => extraCurrencies.isNotEmpty;
+
+  /// Regla de redondeo: de cuánto en cuánto se escriben los montos (0.01, 0.05, 0.10, 0.50 o 1).
+  final double amountStep;
+
+  /// La regla en palabras: «Enteros y medios (ej.: 2 · 2.50 · 3 · 3.50)».
+  final String amountStepHint;
 }
 
 class UserInfo {
@@ -131,6 +139,9 @@ class Appointment {
     this.client,
     this.service,
     this.personal,
+    this.saleId,
+    this.saleNumber,
+    this.unpaid = false,
   });
 
   factory Appointment.fromJson(Map<String, dynamic> j) => Appointment(
@@ -147,6 +158,9 @@ class Appointment {
         client: j['client'] is Map<String, dynamic> ? ClientInfo.fromJson(j['client'] as Map<String, dynamic>) : null,
         service: Ref.maybe(j['service']),
         personal: Ref.maybe(j['personal']),
+        saleId: j['sale'] is Map ? _int((j['sale'] as Map)['id']) : null,
+        saleNumber: j['sale'] is Map ? _str((j['sale'] as Map)['number']) : null,
+        unpaid: j['unpaid'] == true,
       );
 
   final int id;
@@ -164,6 +178,19 @@ class Appointment {
   final ClientInfo? client;
   final Ref? service;
   final Ref? personal;
+
+  /// Venta con que se cobró (null: sin cobrar).
+  final int? saleId;
+  final String? saleNumber;
+
+  /// Atendida (en atención o completada) y todavía sin cobrar.
+  final bool unpaid;
+
+  /// Agendada: se puede empezar a atender.
+  bool get canAttend => status == 'pendiente' || status == 'confirmada';
+
+  /// Se puede cobrar: no está cancelada ni ausente, y aún no tiene venta.
+  bool get canCharge => saleId == null && status != 'cancelada' && status != 'no_show';
 }
 
 class ServiceOption {
@@ -337,6 +364,7 @@ class CommissionItem {
     this.pending = true,
     this.status = '',
     this.reversal = false,
+    this.fxLabel,
   });
 
   factory CommissionItem.fromJson(Map<String, dynamic> j) => CommissionItem(
@@ -350,6 +378,7 @@ class CommissionItem {
         pending: j['pending'] == true,
         status: _str(j['status']) ?? '',
         reversal: j['reversal'] == true,
+        fxLabel: j['fx'] is Map ? '${(j['fx'] as Map)['symbol']} ${_num((j['fx'] as Map)['amount']).toStringAsFixed(2)}' : null,
       );
 
   final int id;
@@ -362,30 +391,43 @@ class CommissionItem {
   final bool pending;
   final String status;
   final bool reversal;
+
+  /// Multimoneda: la parte que se paga en otra moneda, en esa moneda («Bs. 50.00»).
+  final String? fxLabel;
 }
 
 class CommissionReport {
   const CommissionReport({
-    this.currency = 'Bs',
+    this.currency = '',
     this.earned = 0,
     this.pending = 0,
     this.settled = 0,
     this.tips = 0,
     this.items = const [],
+    this.pendingByCurrency = const [],
   });
 
   factory CommissionReport.fromJson(Map<String, dynamic> j) {
     final k = (j['kpis'] as Map<String, dynamic>?) ?? const {};
 
     return CommissionReport(
-      currency: _str(j['currency']) ?? 'Bs',
+      currency: _str(j['currency']) ?? '',
       earned: _num(k['earned']),
       pending: _num(k['pending']),
       settled: _num(k['settled']),
       tips: _num(k['tips']),
       items: _list(j['items']).map(CommissionItem.fromJson).toList(),
+      pendingByCurrency: [
+        for (final c in _list(j['pending_by_currency'])) (currency: _str(c['currency']), label: '${c['symbol']} ${_num(c['amount']).toStringAsFixed(2)}'),
+      ],
     );
   }
+
+  /// Multimoneda: lo pendiente en cada moneda (la base con currency null).
+  final List<({String? currency, String label})> pendingByCurrency;
+
+  /// ¿Se le debe algo en otra moneda? Entonces se muestra el detalle por moneda.
+  bool get multiCurrency => pendingByCurrency.any((c) => c.currency != null);
 
   final String currency;
   final double earned;
@@ -415,7 +457,7 @@ class ClientPackageInfo {
 class ClientProfile {
   const ClientProfile({
     required this.client,
-    this.currency = 'Bs',
+    this.currency = '',
     this.visits = 0,
     this.lastVisit,
     this.purchases,
@@ -439,7 +481,7 @@ class ClientProfile {
 
     return ClientProfile(
       client: ClientInfo.fromJson(j['client'] as Map<String, dynamic>),
-      currency: _str(j['currency']) ?? 'Bs',
+      currency: _str(j['currency']) ?? '',
       visits: _int(stats['visits']),
       lastVisit: stats['last_visit'] == null ? null : wallTime('${stats['last_visit']}'),
       purchases: stats['purchases'] == null ? null : _int(stats['purchases']),

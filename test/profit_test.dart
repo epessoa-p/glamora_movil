@@ -14,7 +14,7 @@ void main() {
         'low': [{'name': 'TINTE', 'qty': 1, 'sold': 100, 'profit': 10, 'margin': 10.0}, {'name': 'SHAMPOO', 'qty': 3, 'sold': 150, 'profit': 60, 'margin': 40.0}],
       };
 
-  FakeApi server({bool negative = false}) {
+  FakeApi server({bool negative = false, bool branches = false}) {
     final fake = FakeApi()
       ..on('GET /me', meJson(abilities: {'dashboard': true, 'reports': true}))
       ..on('GET /auth/companies', [companyJson])
@@ -24,6 +24,8 @@ void main() {
       final scope = req.url.queryParameters['scope'] ?? 'ambos';
       return FakeApi.json({
         'scope': scope, 'currency': 'Bs', 'from': '2026-11-01', 'to': '2026-11-06',
+        'branches': branches ? [{'id': 3, 'name': 'CENTRO', 'active': true}, {'id': 4, 'name': 'NORTE', 'active': true}] : [], 'by_branch': branches,
+        'branch_id': int.tryParse(req.url.queryParameters['branch_id'] ?? ''),
         'summary': {'revenue': 450, 'cost': 205, 'profit': negative ? -30 : 245, 'margin': negative ? -6.7 : 54.4},
         'products': {'revenue': 250, 'cost': 180, 'commissions': 5, 'profit': 65, 'margin': 26.0, 'count': 3},
         'services': {'revenue': 200, 'cost': 0, 'commissions': 20, 'profit': 180, 'margin': 90.0, 'count': 1},
@@ -96,6 +98,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(y('TINTE'), lessThan(y('SHAMPOO')));
     expect(find.text('CORTE'), findsOneWidget, reason: 'el de servicios no cambia');
+  });
+
+  testWidgets('sucursal: con una sola sucursal no hay filtro', (tester) async {
+    await open(tester);
+    expect(find.byKey(const Key('branch-chips')), findsNothing);
+  });
+
+  testWidgets('sucursal: filtra y vuelve a «Todas»', (tester) async {
+    final fake = await open(tester, api: server(branches: true));
+    expect(find.byKey(const Key('branch-chips')), findsOneWidget);
+    expect(fake.last('GET /reports/profit').url.queryParameters.containsKey('branch_id'), isFalse);
+    await tester.tap(find.text('Hoy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'NORTE'));
+    await tester.pumpAndSettle();
+    final q = fake.last('GET /reports/profit').url.queryParameters;
+    expect(q['branch_id'], '4');
+    expect(q['preset'], 'hoy', reason: 'conserva el período');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Todas'));
+    await tester.pumpAndSettle();
+    expect(fake.last('GET /reports/profit').url.queryParameters.containsKey('branch_id'), isFalse);
   });
 
   testWidgets('pérdida: no rompe y se muestra en negativo', (tester) async {

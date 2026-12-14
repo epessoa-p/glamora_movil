@@ -19,12 +19,14 @@ String _denom(dynamic v) {
 /// Cierre contando billetes y monedas: cantidad por denominación, con el total
 /// y la diferencia en vivo. El servidor vuelve a calcular el total.
 class _CashCountScreen extends StatefulWidget {
-  const _CashCountScreen({required this.denominations, required this.expected, required this.currency, required this.submit});
+  const _CashCountScreen({required this.denominations, required this.expected, required this.currency, required this.submit, this.extras = const []});
 
   final List<Map<String, dynamic>> denominations;
   final double expected;
   final String currency;
-  final Future<Map<String, dynamic>> Function(List<Map<String, dynamic>> count) submit;
+  /// Multimoneda: el cajón de cada moneda adicional ({currency, symbol, expected}); se cuenta con un monto.
+  final List<Map<String, dynamic>> extras;
+  final Future<Map<String, dynamic>> Function(List<Map<String, dynamic>> count, Map<String, double> extras) submit;
 
   @override
   State<_CashCountScreen> createState() => _CashCountScreenState();
@@ -32,12 +34,13 @@ class _CashCountScreen extends StatefulWidget {
 
 class _CashCountScreenState extends State<_CashCountScreen> {
   late final _qty = [for (final _ in widget.denominations) TextEditingController()];
+  late final _extras = extraControllers(widget.extras);
   bool _saving = false;
   String? _error;
 
   @override
   void dispose() {
-    for (final c in _qty) {
+    for (final c in [..._qty, ..._extras.values]) {
       c.dispose();
     }
     super.dispose();
@@ -64,7 +67,15 @@ class _CashCountScreenState extends State<_CashCountScreen> {
         for (var i = 0; i < widget.denominations.length; i++)
           if (_q(i) > 0) {'value': widget.denominations[i]['value'], 'qty': _q(i)},
       ];
-      final res = await widget.submit(count);
+      final extras = parseExtras(_extras);
+      if (extras == null) {
+        setState(() {
+          _saving = false;
+          _error = 'Indica cuánto contaste de cada moneda.';
+        });
+        return;
+      }
+      final res = await widget.submit(count, extras);
       if (mounted) Navigator.pop(context, res);
     } catch (e) {
       if (mounted) {
@@ -124,6 +135,7 @@ class _CashCountScreenState extends State<_CashCountScreen> {
             style: TextStyle(fontWeight: FontWeight.w700, color: exact ? Brand.success : Brand.danger),
           ),
         ]),
+        ...extraFields(context, widget.extras, _extras, enabled: !_saving, onChanged: () => setState(() {})),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
         const SizedBox(height: 16),
         FilledButton.icon(
@@ -187,7 +199,13 @@ class _CashScreenState extends State<CashScreen> {
         label: 'Dinero inicial (fondo de caja)',
         currency: cur,
         action: 'Abrir caja',
-        submit: (amount, _) async => (await _api.post('/cash/open', {'cash_register_id': register['id'], 'opening_amount': amount}) as Map<String, dynamic>)['session'],
+        // Multimoneda: un fondo por cada moneda que también se cobra en efectivo.
+        extras: ((_data!['drawer_currencies'] as List?) ?? const []).cast<Map<String, dynamic>>(),
+        submit: (amount, _, extras) async => (await _api.post('/cash/open', {
+          'cash_register_id': register['id'],
+          'opening_amount': amount,
+          if (extras.isNotEmpty) 'opening_amounts': extras,
+        }) as Map<String, dynamic>)['session'],
       ),
     );
     if (session == null || !mounted) return;
@@ -269,7 +287,7 @@ class _CashSessionScreenState extends State<CashSessionScreen> {
   String? _error;
 
   ApiClient get _api => context.read<Session>().api;
-  String get _cur => context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+  String get _cur => context.read<Session>().me?.company.currencySymbol ?? '';
 
   @override
   void initState() {
@@ -297,13 +315,18 @@ class _CashSessionScreenState extends State<CashSessionScreen> {
         currency: _cur,
         conceptHint: income ? 'Ej.: cambio, aporte' : 'Ej.: compra de café, taxi',
         action: 'Registrar',
-        submit: (amount, concept) async => await _api.post('/cash/${widget.sessionId}/movements', {'type': type, 'amount': amount, 'concept': concept}) as Map<String, dynamic>,
+        submit: (amount, concept, _) async => await _api.post('/cash/${widget.sessionId}/movements', {'type': type, 'amount': amount, 'concept': concept}) as Map<String, dynamic>,
       ),
     );
     if (result == null || !mounted) return;
     showMessage(context, '${result['message']}');
     setState(() => _s = result['session'] as Map<String, dynamic>);
   }
+
+  /// El cajón de cada moneda adicional del turno.
+  List<Map<String, dynamic>> _drawers(Map<String, dynamic> s) => ((s['currencies'] as List?) ?? const []).cast<Map<String, dynamic>>();
+
+  List<Map<String, dynamic>> _foreign(Map<String, double> extras) => [for (final e in extras.entries) {'currency': e.key, 'counted': e.value}];
 
   Future<void> _close() async {
     final expected = _n(_s!['expected']);
@@ -318,7 +341,8 @@ class _CashSessionScreenState extends State<CashSessionScreen> {
                 denominations: denominations,
                 expected: expected,
                 currency: _cur,
-                submit: (count) async => await _api.post('/cash/${widget.sessionId}/close', {'closing_count': count}) as Map<String, dynamic>,
+                extras: _drawers(_s!),
+                submit: (count, extras) async => await _api.post('/cash/${widget.sessionId}/close', {'closing_count': count, if (extras.isNotEmpty) 'foreign': _foreign(extras)}) as Map<String, dynamic>,
               ),
             ),
           )
@@ -331,7 +355,8 @@ class _CashSessionScreenState extends State<CashSessionScreen> {
         help: 'Efectivo esperado: ${money(expected, _cur)}. Las demás formas de pago no se cuentan.',
         difference: expected,
         action: 'Cerrar caja',
-        submit: (amount, _) async => await _api.post('/cash/${widget.sessionId}/close', {'closing_amount': amount}) as Map<String, dynamic>,
+        extras: _drawers(_s!),
+        submit: (amount, _, extras) async => await _api.post('/cash/${widget.sessionId}/close', {'closing_amount': amount, if (extras.isNotEmpty) 'foreign': _foreign(extras)}) as Map<String, dynamic>,
       ),
     ));
     if (result == null || !mounted) return;
@@ -417,6 +442,26 @@ class _CashSessionScreenState extends State<CashSessionScreen> {
           ]),
         ),
       ),
+      if (_drawers(s).isNotEmpty) ...[
+        const SizedBox(height: 12),
+        const Text('Efectivo en otras monedas', style: TextStyle(fontWeight: FontWeight.w700)),
+        Text('Cada moneda se cuenta aparte, en esa moneda.', style: TextStyle(color: muted, fontSize: 12.5)),
+        const SizedBox(height: 6),
+        for (final c in _drawers(s))
+          Card(
+            key: Key('drawer-${c['currency']}'),
+            child: ListTile(
+              dense: true,
+              title: Text('${c['currency']}: esperado ${c['symbol']} ${_n(c['expected']).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text([
+                'Fondo ${_n(c['opening']).toStringAsFixed(2)} · entradas ${_n(c['in']).toStringAsFixed(2)} · salidas ${_n(c['out']).toStringAsFixed(2)}',
+                if (!open) c['counted'] == null
+                    ? 'Sin contar'
+                    : 'Contado ${c['symbol']} ${_n(c['counted']).toStringAsFixed(2)} · ${_n(c['difference']).abs() < 0.005 ? 'cuadra' : (_n(c['difference']) > 0 ? 'sobran ' : 'faltan ') + _n(c['difference']).abs().toStringAsFixed(2)}',
+              ].join('\n')),
+            ),
+          ),
+      ],
       if (others.isNotEmpty) ...[
         const SizedBox(height: 12),
         const Text('Otras formas de pago', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -472,6 +517,7 @@ class _AmountDialog extends StatefulWidget {
     this.conceptHint,
     this.help,
     this.difference,
+    this.extras = const [],
   });
 
   final String title;
@@ -481,7 +527,9 @@ class _AmountDialog extends StatefulWidget {
   final String? conceptHint;
   final String? help;
   final double? difference;
-  final Future<dynamic> Function(double amount, String concept) submit;
+  /// Multimoneda: un monto por cada moneda adicional ({currency, symbol, expected?}).
+  final List<Map<String, dynamic>> extras;
+  final Future<dynamic> Function(double amount, String concept, Map<String, double> extras) submit;
 
   @override
   State<_AmountDialog> createState() => _AmountDialogState();
@@ -490,6 +538,7 @@ class _AmountDialog extends StatefulWidget {
 class _AmountDialogState extends State<_AmountDialog> {
   final _amount = TextEditingController();
   final _concept = TextEditingController();
+  late final _extras = extraControllers(widget.extras);
   bool _saving = false;
   String? _error;
 
@@ -497,6 +546,9 @@ class _AmountDialogState extends State<_AmountDialog> {
   void dispose() {
     _amount.dispose();
     _concept.dispose();
+    for (final c in _extras.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -510,12 +562,17 @@ class _AmountDialogState extends State<_AmountDialog> {
       setState(() => _error = 'Indica el concepto.');
       return;
     }
+    final extras = parseExtras(_extras);
+    if (extras == null) {
+      setState(() => _error = 'Indica un monto válido en cada moneda.');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final res = await widget.submit(amount, _concept.text.trim());
+      final res = await widget.submit(amount, _concept.text.trim(), extras);
       if (mounted) Navigator.pop(context, res);
     } catch (e) {
       if (mounted) {
@@ -561,6 +618,7 @@ class _AmountDialogState extends State<_AmountDialog> {
               style: TextStyle(fontWeight: FontWeight.w700, color: diff.abs() < 0.005 ? Brand.success : (diff > 0 ? Brand.warning : Brand.danger)),
             ),
           ),
+        ...extraFields(context, widget.extras, _extras, enabled: !_saving, onChanged: () => setState(() {})),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       ]),
       actions: [
@@ -569,4 +627,44 @@ class _AmountDialogState extends State<_AmountDialog> {
       ],
     );
   }
+}
+
+// ---- Multimoneda: un monto por cada moneda adicional del cajón ----
+
+/// Un campo por moneda, con lo esperado de entrada si lo hay.
+Map<String, TextEditingController> extraControllers(List<Map<String, dynamic>> extras) => {
+      for (final e in extras)
+        '${e['currency']}': TextEditingController(text: e['expected'] == null ? '0' : _n(e['expected']).toStringAsFixed(2)),
+    };
+
+/// Los montos escritos, o null si alguno no es un número válido.
+Map<String, double>? parseExtras(Map<String, TextEditingController> controllers) {
+  final out = <String, double>{};
+  for (final e in controllers.entries) {
+    final v = _parse(e.value.text);
+    if (v == null || v < 0) return null;
+    out[e.key] = v;
+  }
+  return out;
+}
+
+List<Widget> extraFields(BuildContext context, List<Map<String, dynamic>> extras, Map<String, TextEditingController> controllers,
+    {required bool enabled, required VoidCallback onChanged}) {
+  return [
+    for (final e in extras) ...[
+      const SizedBox(height: 10),
+      TextField(
+        key: Key('extra-${e['currency']}'),
+        controller: controllers['${e['currency']}'],
+        enabled: enabled,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: e['expected'] == null ? 'Fondo en ${e['currency']}' : 'Contado en ${e['currency']}',
+          prefixText: '${e['symbol']} ',
+          helperText: e['expected'] == null ? null : 'Esperado ${e['symbol']} ${_n(e['expected']).toStringAsFixed(2)}',
+        ),
+        onChanged: (_) => onChanged(),
+      ),
+    ],
+  ];
 }

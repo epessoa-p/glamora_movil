@@ -10,6 +10,7 @@ import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
 import '../widgets/common.dart';
+import '../widgets/image_source_sheet.dart';
 
 double _n(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
 
@@ -71,7 +72,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
   Widget build(BuildContext context) {
     final d = _data;
     final can = (d?['can'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final cur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    final cur = context.read<Session>().me?.company.currencySymbol ?? '';
     final services = ((d?['services'] as List?) ?? const []).cast<Map<String, dynamic>>();
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
 
@@ -216,16 +217,7 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
   }
 
   Future<void> _pickImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Elegir de la galería'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
-          ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Tomar foto'), onTap: () => Navigator.pop(context, ImageSource.camera)),
-        ]),
-      ),
-    );
+    final source = await chooseImageSource(context, title: 'Imagen para el catálogo');
     if (source == null || !mounted) return;
     final file = await imagePicker(source);
     if (file == null || !mounted) return;
@@ -297,7 +289,7 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    final cur = context.read<Session>().me?.company.currencySymbol ?? '';
     return Scaffold(
       appBar: AppBar(title: Text(_editing ? 'Editar servicio' : 'Nuevo servicio')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -331,7 +323,15 @@ class _ServiceFormScreenState extends State<ServiceFormScreen> {
               controller: _price,
               enabled: !_saving,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: 'Precio', prefixText: '$cur ', errorText: _fieldErrors['price']),
+              decoration: InputDecoration(
+                labelText: 'Precio',
+                prefixText: '$cur ',
+                // La regla de redondeo de la empresa se avisa al escribir; el servidor también la valida.
+                errorText: _fieldErrors['price'] ??
+                    stepError(_price.text, context.read<Session>().me?.company.amountStep ?? 0.01, context.read<Session>().me?.company.amountStepHint ?? ''),
+                errorMaxLines: 2,
+              ),
+              onChanged: (_) => setState(() => _fieldErrors = {..._fieldErrors}..remove('price')),
             ),
           ),
           const SizedBox(width: 12),
@@ -404,19 +404,26 @@ Future<XFile?> Function(ImageSource source) imagePicker =
 
 /// Miniatura del servicio en la lista (o un ícono si no tiene imagen).
 class ServiceThumb extends StatelessWidget {
-  const ServiceThumb({super.key, this.url, this.dimmed = false, this.size = 46});
+  const ServiceThumb({super.key, this.url, this.dimmed = false, this.size = 46, this.icon = Icons.content_cut, this.color});
 
   final String? url;
   final bool dimmed;
   final double size;
+
+  /// Sin foto (o si no carga) se ve este icono, grande, en un recuadro de su color.
+  final IconData icon;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final placeholder = Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: Brand.soft.withValues(alpha: .55), borderRadius: BorderRadius.circular(12)),
-      child: Icon(Icons.content_cut, color: Brand.primary.withValues(alpha: .8), size: size * .45),
+      decoration: BoxDecoration(
+        color: color == null ? Brand.soft.withValues(alpha: .55) : color!.withValues(alpha: .13),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, color: (color ?? Brand.primary).withValues(alpha: .85), size: size * .52),
     );
     if (url == null) return Opacity(opacity: dimmed ? .5 : 1, child: placeholder);
     return Opacity(

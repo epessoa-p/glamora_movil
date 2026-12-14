@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glamora_movil/main.dart';
+import 'package:glamora_movil/screens/settings_screen.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:glamora_movil/session.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
@@ -126,6 +130,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(Drawer), matching: find.text('Configuración')), findsNothing);
     expect(find.descendant(of: find.byType(Drawer), matching: find.text('Reportes')), findsNothing);
+  });
+
+  testWidgets('mi empresa: el logo se puede tomar con la cámara', (tester) async {
+    ImageSource? asked;
+    logoPicker = (source) async {
+      asked = source;
+      return XFile.fromData(Uint8List.fromList(const [0xFF, 0xD8, 0xFF, 0xD9]), name: 'logo.jpg', mimeType: 'image/jpeg');
+    };
+    addTearDown(() => logoPicker = (source) => ImagePicker().pickImage(source: source, maxWidth: 800, maxHeight: 800, imageQuality: 85));
+    final fake = await start(tester);
+    fake.on('POST /company/logo', {'message': 'Logo actualizado.', 'logo_url': null});
+    await openMenu(tester, 'Configuración');
+    await tester.tap(find.text('Mi empresa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cambiar logo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Logo del salón'), findsOneWidget);
+    expect(find.byKey(const Key('source-gallery')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('source-camera')));
+    await tester.pumpAndSettle();
+    expect(asked, ImageSource.camera);
+    expect(fake.requests.where((r) => r.url.path.endsWith('/company/logo')), isNotEmpty);
+    expect(find.text('Logo actualizado.'), findsOneWidget);
   });
 
   testWidgets('mi empresa: editar y guardar', (tester) async {

@@ -7,6 +7,7 @@ import '../models.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/image_source_sheet.dart';
 import 'branches_screen.dart';
 import 'catalog_online_screen.dart';
 import 'payment_methods_screen.dart';
@@ -187,7 +188,10 @@ class _CompanySettingsScreenState extends State<CompanySettingsScreen> {
   }
 
   Future<void> _pickLogo() async {
-    final file = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 800, maxHeight: 800, imageQuality: 85);
+    // Tomar una foto del logo o elegirla de la galería.
+    final source = await chooseImageSource(context, title: 'Logo del salón');
+    if (source == null || !mounted) return;
+    final file = await logoPicker(source);
     if (file == null || !mounted) return;
     setState(() => _uploading = true);
     try {
@@ -348,3 +352,7 @@ class _RegionCard extends StatelessWidget {
     );
   }
 }
+
+/// Abre la cámara o la galería para el logo (reemplazable en pruebas).
+Future<XFile?> Function(ImageSource source) logoPicker =
+    (source) => ImagePicker().pickImage(source: source, maxWidth: 800, maxHeight: 800, imageQuality: 85);

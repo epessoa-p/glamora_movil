@@ -22,7 +22,7 @@ void main() {
         if (hours) 'hours': [{'label': '10:00', 'amount': 90, 'count': 1}, {'label': '16:00', 'amount': 70, 'count': 5}],
       };
 
-  FakeApi server({bool purchases = true, bool empty = false}) {
+  FakeApi server({bool purchases = true, bool empty = false, bool branches = false}) {
     final tabs = [
       {'key': 'servicios', 'label': 'Servicios'},
       {'key': 'ventas', 'label': 'Ventas'},
@@ -36,8 +36,8 @@ void main() {
       ..on('GET /dashboard', {'date': '2026-11-05', 'currency': 'Bs', 'sections': <String, bool>{}})
       ..on('GET /reports', {'available': [{'key': 'analisis', 'label': 'Análisis'}]});
     fake.routes['GET /reports/analysis'] = (req) {
-      final base = {'currency': 'Bs', 'tabs': tabs};
       final tab = req.url.queryParameters['tab'];
+      final base = {'currency': 'Bs', 'tabs': tabs, 'branches': branches ? [{'id': 3, 'name': 'CENTRO', 'active': true}, {'id': 4, 'name': 'NORTE', 'active': true}] : [], 'by_branch': branches && tab != 'compras'};
       return FakeApi.json(switch (tab) {
         null => base,
         'servicios' => {...base, 'tab': tab, ...series()},
@@ -180,5 +180,23 @@ void main() {
     expect(compactNumber(21800), '21.8k');
     expect(compactNumber(1500000), '1.5M');
     expect(compactNumber(25), '25');
+  });
+
+  testWidgets('sucursal: el filtro recarga la pestaña; compras avisa que es de todo el salón', (tester) async {
+    final fake = await open(tester, api: server(branches: true));
+    expect(find.byKey(const Key('branch-chips')), findsOneWidget);
+    expect(fake.last('GET /reports/analysis').url.queryParameters.containsKey('branch_id'), isFalse);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'CENTRO'));
+    await tester.pumpAndSettle();
+    final q = fake.last('GET /reports/analysis').url.queryParameters;
+    expect(q['branch_id'], '3');
+    expect(q['tab'], isNotNull);
+    await goTab(tester, 'Compras');
+    expect(find.textContaining('Este reporte es de todo el salón'), findsOneWidget);
+  });
+
+  testWidgets('sucursal: con una sola sucursal no hay filtro', (tester) async {
+    await open(tester);
+    expect(find.byKey(const Key('branch-chips')), findsNothing);
   });
 }

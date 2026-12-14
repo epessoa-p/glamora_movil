@@ -209,7 +209,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                         controller: _amount,
                         enabled: !_saving,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(labelText: 'Importe', prefixText: '${o['currency']} ', errorText: _fieldErrors['amount']),
+                        decoration: InputDecoration(labelText: 'Importe', prefixText: '${_source?.account(o)?['symbol'] ?? o['currency']} ', errorText: _fieldErrors['amount']),
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
@@ -246,7 +246,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   const SizedBox(height: 12),
                   TextField(controller: _notes, enabled: !_saving, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(labelText: 'Notas (opcional)')),
                   const SizedBox(height: 16),
-                  PaymentSourcePicker(options: o, value: _source!, amount: _amountValue, enabled: !_saving, onChanged: (v) => setState(() => _source = v)),
+                  PaymentSourcePicker(options: o, value: _source!, amount: _amountValue, amountInAccountCurrency: true, enabled: !_saving, onChanged: (v) => setState(() => _source = v)),
                   if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600))),
                   const SizedBox(height: 16),
                   FilledButton.icon(

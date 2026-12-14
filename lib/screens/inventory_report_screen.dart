@@ -34,7 +34,7 @@ class _InventoryReportScreenState extends State<InventoryReportScreen> {
   int _request = 0;
   final _expanded = <String>{};
 
-  String get _cur => context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+  String get _cur => context.read<Session>().me?.company.currencySymbol ?? '';
 
   @override
   void initState() {

@@ -5,6 +5,7 @@ import '../models.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import '../widgets/shell.dart';
 import 'birthdays_screen.dart';
@@ -34,7 +35,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final data = await context.read<Session>().api.get('/dashboard');
+      final session = context.read<Session>();
+      final data = await session.api.get('/dashboard', {'branch_id': ?session.branchFilter?.toString()});
       if (mounted) setState(() => _data = data as Map<String, dynamic>);
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -59,10 +61,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   List<Widget> _blocks(Map<String, dynamic> d, Me me) {
-    final cur = '${d['currency'] ?? 'Bs'}';
+    final cur = '${d['currency'] ?? ''}';
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final branches = BranchChips.parse(d['branches']);
+    final branchName = branches.where((b) => b['id'] == d['branch_id']).map((b) => ' · ${b['name']}').join();
     final blocks = <Widget>[
-      Text(longDay(DateTime.parse(d['date'] as String)), style: TextStyle(color: muted)),
+      Text('${longDay(DateTime.parse(d['date'] as String))}$branchName', style: TextStyle(color: muted)),
+      // Sucursal: ventas, citas, cajas y equipo de esa sucursal.
+      if (BranchChips.visible(branches))
+        BranchChips(
+          branches: branches,
+          selected: d['branch_id'] as int?,
+          padding: EdgeInsets.zero,
+          onSelected: (id) {
+            context.read<Session>().branchFilter = id;
+            _load();
+          },
+        ),
       const SizedBox(height: 10),
     ];
 
@@ -100,6 +115,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Text(money(_n(sales['today']), cur), style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
               Text('${sales['today_count']} venta(s)${_n(sales['tips_today']) > 0 ? ' · propinas ${money(_n(sales['tips_today']), cur)}' : ''} · mes ${money(_n(sales['month']), cur)}',
                   style: const TextStyle(color: Colors.white)),
+              // Multimoneda: lo cobrado hoy en cada moneda («Bs 1.200,00 · $ 40,00»).
+              if (((sales['by_currency'] as List?) ?? const []).any((r) => (r as Map)['currency'] != null)) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Cobrado: ${((sales['by_currency'] as List).cast<Map<String, dynamic>>()).map((r) => money(_n(r['amount']), '${r['symbol']}')).join(' · ')}',
+                  key: const Key('dashboard-by-currency'),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                ),
+              ],
               if ((sales['by_method'] as List).isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Wrap(

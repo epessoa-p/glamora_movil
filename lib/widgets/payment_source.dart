@@ -22,6 +22,12 @@ class SourceChoice {
         if (type == 'cuenta') 'financial_account_id': accountId,
       };
 
+  /// La cuenta elegida (con su moneda), o null.
+  Map<String, dynamic>? account(Map<String, dynamic> options) {
+    if (type != 'cuenta') return null;
+    return (options['accounts'] as List).cast<Map<String, dynamic>>().where((a) => a['id'] == accountId).firstOrNull;
+  }
+
   /// Elección inicial: la cuenta pedida, o la primera cuenta, o la primera caja abierta.
   factory SourceChoice.initial(Map<String, dynamic> options, {int? accountId}) {
     final sessions = (options['sessions'] as List).cast<Map<String, dynamic>>();
@@ -46,6 +52,7 @@ class PaymentSourcePicker extends StatelessWidget {
     this.amount,
     this.excludeAccountId,
     this.enabled = true,
+    this.amountInAccountCurrency = false,
   });
 
   final Map<String, dynamic> options;
@@ -59,10 +66,13 @@ class PaymentSourcePicker extends StatelessWidget {
   final int? excludeAccountId;
   final bool enabled;
 
+  /// El monto se escribe en la moneda de la cuenta elegida (gastos). Si no, está en la base.
+  final bool amountInAccountCurrency;
+
   @override
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final cur = '${options['currency'] ?? 'Bs'}';
+    final cur = '${options['currency'] ?? ''}';
     final sessions = (options['sessions'] as List).cast<Map<String, dynamic>>();
     final accounts = (options['accounts'] as List).cast<Map<String, dynamic>>().where((a) => a['id'] != excludeAccountId).toList();
     final canUseAccounts = options['can_use_accounts'] == true;
@@ -76,7 +86,13 @@ class PaymentSourcePicker extends StatelessWidget {
     }
 
     final selectedAccount = accounts.where((a) => a['id'] == value.accountId).firstOrNull;
-    final short = value.type == 'cuenta' && selectedAccount != null && amount != null && amount! > _n(selectedAccount['balance']) + 0.001;
+    final foreign = selectedAccount != null && selectedAccount['currency'] != null;
+    String symbolOf(Map<String, dynamic> a) => '${a['symbol'] ?? cur}';
+    // Comparamos en la moneda en que está escrito el monto.
+    final available = selectedAccount == null ? 0.0 : (amountInAccountCurrency || !foreign ? _n(selectedAccount['balance']) : _n(selectedAccount['balance_base'] ?? selectedAccount['balance']));
+    final availableSymbol = selectedAccount == null ? cur : (amountInAccountCurrency ? symbolOf(selectedAccount) : (foreign ? cur : symbolOf(selectedAccount)));
+    final short = value.type == 'cuenta' && selectedAccount != null && amount != null && amount! > available + 0.001;
+    final toBase = selectedAccount == null ? null : selectedAccount['to_base'];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -120,14 +136,27 @@ class PaymentSourcePicker extends StatelessWidget {
                 decoration: const InputDecoration(labelText: 'Cuenta'),
                 items: [
                   for (final a in accounts)
-                    DropdownMenuItem(value: a['id'] as int, child: Text('${a['name']} · ${money(_n(a['balance']), cur)}', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: a['id'] as int, child: Text('${a['name']} · ${money(_n(a['balance']), symbolOf(a))}', overflow: TextOverflow.ellipsis)),
                 ],
                 onChanged: enabled ? (id) => onChanged(SourceChoice(type: 'cuenta', accountId: id)) : null,
               ),
+      if (value.type == 'cuenta' && foreign && amountInAccountCurrency)
+        Padding(
+          key: const ValueKey('source-currency-hint'),
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            [
+              'Cuenta en ${selectedAccount['currency']}: el importe va en ${symbolOf(selectedAccount)}',
+              if (toBase != null && amount != null && amount! > 0) '≈ ${money(amount! * _n(toBase), cur)}',
+              if (toBase == null) '(falta el tipo de cambio de hoy)',
+            ].join(' '),
+            style: TextStyle(color: toBase == null ? Brand.danger : Brand.primary, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ),
       if (short)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text('El saldo de esta cuenta no alcanza: tiene ${money(_n(selectedAccount['balance']), cur)}.', style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600)),
+          child: Text('El saldo de esta cuenta no alcanza: tiene ${money(available, availableSymbol)}.', style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600)),
         ),
     ]);
   }

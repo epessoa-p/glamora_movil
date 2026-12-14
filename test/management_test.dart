@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:glamora_movil/main.dart';
 import 'package:glamora_movil/session.dart';
 import 'package:glamora_movil/util/format.dart';
@@ -28,6 +31,7 @@ void main() {
       'sections': {'sales': true, 'agenda': true, 'cash': true, 'team': true, 'receivables': true, 'clients': true, 'stock': true},
       'sales': {'today': 450.5, 'today_count': 3, 'tips_today': 20, 'month': 9800,
         'by_method': [{'method': 'Efectivo', 'amount': 300, 'count': 2}, {'method': 'QR', 'amount': 150.5, 'count': 1}],
+        'by_currency': [{'currency': null, 'symbol': 'Bs', 'amount': 380.9, 'base': 380.9, 'count': 2}, {'currency': 'USD', 'symbol': r'$', 'amount': 10, 'base': 69.6, 'count': 1}],
         'last': [{'number': 'V-000010', 'client': 'MARÍA', 'total': 150.5, 'at': '${today}T10:00:00-04:00'}]},
       'agenda': {'total': 6, 'pending': 4, 'completed': 2, 'canceled': 0, 'next': [appointmentJson(start: '${today}T16:00:00-04:00')]},
       'cash': [{'id': 1, 'name': 'CAJA PRINCIPAL', 'opened_at': '${today}T08:00:00-04:00', 'expected': 520}],
@@ -106,6 +110,7 @@ void main() {
     expect(find.text('Bs 450.50'), findsOneWidget);
     expect(find.textContaining('3 venta(s)'), findsOneWidget);
     expect(find.text('Efectivo: Bs 300.00'), findsOneWidget);
+    expect(find.text(r'Cobrado: Bs 380.90 · $ 10.00'), findsOneWidget, reason: 'lo cobrado hoy en cada moneda');
     expect(find.text('Citas de hoy'), findsOneWidget);
     expect(find.text('CAJA PRINCIPAL · desde 08:00'), findsOneWidget);
     await tester.dragUntilVisible(find.text('Tarde 15 min'), find.byType(ListView).first, const Offset(0, -200));
@@ -141,5 +146,37 @@ void main() {
     expect(sent['payment_method'], 'efectivo');
     expect(sent['cash_session_id'], 1);
     expect(find.textContaining('recibo REC-000001'), findsOneWidget);
+  });
+
+  testWidgets('cuentas por cobrar: con una forma en bolívares muestra cuánto se recibe en Bs', (tester) async {
+    final fake = await start(tester);
+    final client = jsonDecode(utf8.decode(fake.routes['GET /receivables/7']!(http.Request('GET', Uri.parse('https://test.local'))).bodyBytes)) as Map<String, dynamic>;
+    fake.on('GET /receivables/7', {
+      ...client,
+      'payment_methods': [
+        {'code': 'efectivo', 'name': 'Efectivo', 'currency': null, 'symbol': 'Bs', 'quoted_as': null, 'quoted_value': null, 'label': null},
+        {'code': 'efectivo_usd', 'name': 'Efectivo USD', 'currency': 'USD', 'symbol': r'$', 'quoted_as': 'foreign', 'quoted_value': 6.96, 'label': '1 USD = 6,96 Bs'},
+        {'code': 'usdt', 'name': 'USDT', 'currency': 'USDT', 'symbol': 'USDT', 'quoted_as': null, 'quoted_value': null, 'label': null},
+      ],
+    });
+    await tester.dragUntilVisible(find.text('Cuentas por cobrar'), find.byType(ListView).first, const Offset(0, -200));
+    await tester.tap(find.text('Cuentas por cobrar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MARÍA LÓPEZ'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('collect-fx')), findsNothing, reason: 'en la moneda base no hay nada que convertir');
+
+    await tester.dragUntilVisible(find.text('Forma de pago'), find.byType(ListView).last, const Offset(0, -200));
+    await tester.tap(find.text('Efectivo').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Efectivo USD (USD)').last);
+    await tester.pumpAndSettle();
+    expect(find.text(r'Recibes $ 43.10 · 1 USD = 6,96 Bs'), findsOneWidget);
+
+    await tester.tap(find.text('Efectivo USD (USD)').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('USDT (USDT)').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Falta el tipo de cambio de hoy de USDT'), findsOneWidget);
   });
 }

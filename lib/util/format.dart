@@ -24,8 +24,11 @@ String shortDay(DateTime d) => _capitalize(DateFormat('EEE d MMM', 'es').format(
 /// `Octubre 2026`
 String monthName(DateTime d) => _capitalize(DateFormat('MMMM yyyy', 'es').format(d));
 
-/// `Bs 1,250.00` (mismo formato que la web).
-String money(num value, [String symbol = 'Bs']) => '$symbol ${NumberFormat('#,##0.00', 'en_US').format(value)}';
+/// `$ 1,250.00` (mismo formato que la web). Sin símbolo, solo el número.
+String money(num value, [String symbol = '']) {
+  final n = NumberFormat('#,##0.00', 'en_US').format(value);
+  return symbol.isEmpty ? n : '$symbol $n';
+}
 
 /// `1 h 25 min`
 String duration(Duration d) {
@@ -54,3 +57,16 @@ String initials(String name) {
 }
 
 String _capitalize(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// ¿El monto sigue la regla de redondeo de la empresa? Se compara en centavos.
+bool fitsStep(num value, num step) {
+  final s = (step * 100).round();
+  return s <= 1 || (value.abs() * 100).round() % s == 0;
+}
+
+/// Mensaje si el monto escrito no sigue la regla de redondeo; null si está bien o vacío.
+String? stepError(String text, num step, [String hint = '']) {
+  final v = double.tryParse(text.trim().replaceAll(',', '.'));
+  if (v == null || fitsStep(v, step)) return null;
+  return hint.isEmpty ? 'No respeta la regla de redondeo de la empresa' : 'Regla de redondeo: $hint';
+}

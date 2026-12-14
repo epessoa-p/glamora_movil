@@ -60,6 +60,10 @@ class Session extends ChangeNotifier {
   /// Aviso para la pantalla de inicio de sesión (p. ej. sesión vencida).
   String? notice;
 
+  /// Sucursal elegida en Panel, Agenda y Reportes (null = todas). Se comparte
+  /// entre esas pantallas y se olvida al cambiar de salón o cerrar sesión.
+  int? branchFilter;
+
   /// Turnos de caja abiertos del salón (para el botón de caja de la cabecera).
   List<({int id, String name})> openCash = [];
 
@@ -117,6 +121,7 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> selectCompany(Company company) async {
+    branchFilter = null;
     api.companyId = company.id;
     await store.write(_companyKey, '${company.id}');
     await _loadMe();
@@ -184,6 +189,7 @@ class Session extends ChangeNotifier {
     me = null;
     companies = [];
     openCash = [];
+    branchFilter = null;
     error = null;
     this.notice = notice;
     await store.write(_tokenKey, null);

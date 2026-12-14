@@ -17,6 +17,10 @@ void main() {
         'profit': profit,
         'capital': {'added': 1200, 'taken': 25},
         'sales_without_cash': {'count': 2, 'amount': 77},
+        'by_currency': [
+          {'currency': null, 'symbol': 'Bs', 'amount': 300, 'base': 300, 'count': 4},
+          {'currency': 'USD', 'symbol': r'$', 'amount': 10, 'base': 69.6, 'count': 1},
+        ],
         'note': 'Cuenta el dinero que entró y salió.',
       };
 
@@ -43,7 +47,24 @@ void main() {
               ],
       };
 
-  FakeApi server({double profit = 290, bool noSessions = false, bool hasReport = true}) {
+  Map<String, dynamic> currencies() => {
+        'tab': 'monedas', 'base': 'BOB', 'grand_total': 1530.5, 'missing': ['USDT'],
+        'note': 'Saldos de hoy.',
+        'currencies': [
+          {'currency': 'BOB', 'name': 'Boliviano', 'symbol': 'Bs', 'is_base': true, 'total': 800, 'equivalent': 800, 'in': 1200, 'out': 400, 'rate': null, 'places': [
+            {'kind': 'cuenta', 'name': 'BANCO UNION', 'detail': 'Banco', 'amount': 500},
+            {'kind': 'caja', 'name': 'CAJA 1', 'detail': 'Caja abierta · esperado', 'amount': 300, 'open': true},
+          ]},
+          {'currency': 'USD', 'name': 'Dólar estadounidense', 'symbol': '\$', 'is_base': false, 'total': 105, 'equivalent': 730.5, 'in': 105, 'out': 0, 'rate': {'label': '1 \$ = 6,96 Bs', 'date': '2026-11-05', 'today': false}, 'places': [
+            {'kind': 'caja', 'name': 'CAJA 2', 'detail': 'Quedó al cerrar el 05/11/2026 20:00', 'amount': 105, 'open': false},
+          ]},
+          {'currency': 'USDT', 'name': 'Tether (USDT)', 'symbol': 'USDT', 'is_base': false, 'total': 50, 'equivalent': null, 'in': 50, 'out': 0, 'rate': null, 'places': [
+            {'kind': 'cuenta', 'name': 'BINANCE', 'detail': 'Billetera digital', 'amount': 50},
+          ]},
+        ],
+      };
+
+  FakeApi server({double profit = 290, bool noSessions = false, bool hasReport = true, bool branches = false}) {
     final fake = FakeApi()
       ..on('GET /me', meJson(abilities: {'dashboard': true, 'reports': true}))
       ..on('GET /auth/companies', [companyJson])
@@ -54,10 +75,16 @@ void main() {
       final Map<String, dynamic> body = switch (q['tab']) {
         'movimientos' => movements(q['scope'] ?? 'caja', q['dir'] ?? 'todos'),
         'cierres' => closings(empty: noSessions),
+        'monedas' => currencies(),
         _ => results(profit: profit),
       };
       final todo = q['preset'] == 'todo';
-      return FakeApi.json({...body, 'from': '2026-10-01', 'to': todo ? ymd(DateTime.now()) : '2026-10-31', 'all_time': todo});
+      final multi = branches && q['tab'] == 'cierres';
+      return FakeApi.json({
+        ...body, 'from': '2026-10-01', 'to': todo ? ymd(DateTime.now()) : '2026-10-31', 'all_time': todo,
+        'branches': branches ? [{'id': 3, 'name': 'CENTRO', 'active': true}, {'id': 4, 'name': 'NORTE', 'active': true}] : [],
+        'by_branch': multi, 'branch_id': multi ? int.tryParse(q['branch_id'] ?? '') : null,
+      });
     };
     return fake;
   }
@@ -99,6 +126,10 @@ void main() {
     expect(find.text('Aportes de capital'), findsOneWidget);
     expect(find.text('Retiros'), findsOneWidget);
     expect(find.textContaining('sin caja abierta'), findsOneWidget);
+    expect(find.byKey(const Key('collected-by-currency')), findsOneWidget);
+    expect(find.text('Cobrado por moneda'), findsOneWidget);
+    expect(find.text(r'$ 10.00  ≈ Bs 69.60'), findsOneWidget, reason: 'monto en su moneda y su equivalente');
+    expect(find.text('Moneda base · 4'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -179,6 +210,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('por moneda: total, dónde está cada moneda y avisos de cambio', (tester) async {
+    final fake = await open(tester);
+    await tabTo(tester, 'Por moneda');
+    expect(fake.last('GET /reports/finance').url.queryParameters['tab'], 'monedas');
+    expect(find.text('Todo el dinero, hoy, en BOB'), findsOneWidget);
+    expect(find.text('Bs 1,530.50'), findsOneWidget);
+    expect(find.text('Falta el tipo de cambio de USDT: no entra en el total.'), findsOneWidget);
+    final usd = find.byKey(const Key('currency-USD'));
+    expect(find.descendant(of: usd, matching: find.text('\$ 105.00')), findsNWidgets(2));
+    expect(find.descendant(of: usd, matching: find.text('≈ Bs 730.50')), findsOneWidget);
+    expect(find.descendant(of: usd, matching: find.text('1 \$ = 6,96 Bs · del 05/11/2026 (no hay de hoy)')), findsOneWidget);
+    expect(find.descendant(of: usd, matching: find.text('Quedó al cerrar el 05/11/2026 20:00')), findsOneWidget);
+    final bob = find.byKey(const Key('currency-BOB'));
+    expect(find.descendant(of: bob, matching: find.text('BANCO UNION')), findsOneWidget);
+    expect(find.descendant(of: bob, matching: find.text('Entró Bs 1,200.00')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('currency-USDT')), matching: find.text('Sin tipo de cambio')), findsOneWidget);
+  });
   testWidgets('cierres sin turnos', (tester) async {
     await open(tester, api: server(noSessions: true));
     await tabTo(tester, 'Cierres');
@@ -200,5 +248,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Resumen por área'), findsOneWidget);
     expect(find.text('Finanzas'), findsNothing);
+  });
+
+  testWidgets('cierres: filtro de sucursal (solo en esta pestaña)', (tester) async {
+    final fake = await open(tester, api: server(branches: true));
+    expect(find.byKey(const Key('branch-chips')), findsNothing, reason: 'Resultados es de todo el salón');
+    await tabTo(tester, 'Cierres');
+    expect(find.byKey(const Key('branch-chips')), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'NORTE'));
+    await tester.pumpAndSettle();
+    final q = fake.last('GET /reports/finance').url.queryParameters;
+    expect(q['tab'], 'cierres');
+    expect(q['branch_id'], '4');
   });
 }

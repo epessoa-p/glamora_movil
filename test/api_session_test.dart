@@ -153,7 +153,9 @@ void main() {
       final me = Me.fromJson(meJson(abilities: {'agenda_all': true}));
       expect(me.seesAgenda, isTrue);
       expect(me.can('attendance'), isFalse);
-      expect(money(1250.5), 'Bs 1,250.50');
+      expect(money(1250.5), '1,250.50'); // sin símbolo no inventa «Bs»
+      expect(money(1250.5, r'$'), r'$ 1,250.50');
+      expect(money(9953, 'Bs.'), 'Bs. 9,953.00');
       expect(hexColor('#3b82f6').toARGB32(), 0xFF3B82F6);
     });
   });

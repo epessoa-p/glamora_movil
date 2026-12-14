@@ -53,7 +53,7 @@ class _ReceivablesScreenState extends State<ReceivablesScreen> {
   @override
   Widget build(BuildContext context) {
     final d = _data;
-    final cur = '${d?['currency'] ?? 'Bs'}';
+    final cur = '${d?['currency'] ?? ''}';
     final rows = (d?['clients'] as List? ?? const []).cast<Map<String, dynamic>>();
 
     return Scaffold(
@@ -143,6 +143,17 @@ class _ReceivableClientScreenState extends State<ReceivableClientScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  /// «Recibes Bs. 730.00 · 1 USD = 36,5 Bs.» con una forma de otra moneda (o el aviso si falta el cambio de hoy).
+  (String, bool)? _fxHint(List<Map<String, dynamic>> methods) {
+    final m = methods.where((x) => '${x['code']}' == _method).firstOrNull;
+    if (m == null || m['currency'] == null) return null;
+    final quoted = m['quoted_value'] as num?;
+    if (quoted == null) return ('Falta el tipo de cambio de hoy de ${m['currency']}: cárgalo en Tipos de cambio.', true);
+    final base = double.tryParse(_amount.text.replaceAll(',', '.')) ?? 0;
+    final fx = m['quoted_as'] == 'base' ? base * quoted : base / quoted;
+    return ('Recibes ${m['symbol']} ${fx.toStringAsFixed(2)} · ${m['label']}', false);
   }
 
   @override
@@ -265,14 +276,23 @@ class _ReceivableClientScreenState extends State<ReceivableClientScreen> {
           enabled: !_saving,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(labelText: 'Monto', prefixText: '$cur ', errorText: _formError),
+          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           initialValue: _method,
           decoration: const InputDecoration(labelText: 'Forma de pago', isDense: true),
-          items: [for (final m in methods) DropdownMenuItem(value: '${m['code']}', child: Text('${m['name']}'))],
+          items: [
+            for (final m in methods) DropdownMenuItem(value: '${m['code']}', child: Text('${m['name']}${m['currency'] != null ? ' (${m['currency']})' : ''}')),
+          ],
           onChanged: _saving ? null : (v) => setState(() => _method = v),
         ),
+        // Forma de otra moneda: el monto es la deuda (en la base); esto es lo que se recibe en esa moneda.
+        if (_fxHint(methods) case final hint?)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(hint.$1, key: const Key('collect-fx'), style: TextStyle(fontWeight: FontWeight.w700, color: hint.$2 ? Brand.danger : Brand.primary)),
+          ),
         const SizedBox(height: 10),
         DropdownButtonFormField<int?>(
           initialValue: _sessionId,

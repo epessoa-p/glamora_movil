@@ -21,7 +21,10 @@ void main() {
     'services_view': true, 'services_create': true, 'services_edit': true, 'reports': true,
   };
 
-  Map<String, dynamic> report(String type) => {
+  var branches = false;
+  Map<String, dynamic> report(String type, {String? branch}) => {
+        'branches': branches ? [{'id': 3, 'name': 'CENTRO', 'active': true}, {'id': 4, 'name': 'NORTE', 'active': true}] : [], 'by_branch': branches && type != 'compras',
+        'branch_id': int.tryParse(branch ?? ''),
         'available': [{'key': 'ventas', 'label': 'Ventas'}, {'key': 'caja', 'label': 'Caja'}, {'key': 'ganancias', 'label': 'Ganancias'}],
         'type': type, 'from': '2026-11-01', 'to': '2026-11-01', 'currency': 'Bs',
         'report': type == 'ganancias'
@@ -71,7 +74,7 @@ void main() {
       ..on('POST /service-categories', {'id': 9, 'name': 'UÑAS'}, status: 201);
     fake.routes['GET /reports'] = (req) => req.url.queryParameters['meta'] == '1'
         ? FakeApi.json({'available': report('ventas')['available']})
-        : FakeApi.json(report(req.url.queryParameters['type'] ?? 'ventas'));
+        : FakeApi.json(report(req.url.queryParameters['type'] ?? 'ventas', branch: req.url.queryParameters['branch_id']));
     return fake;
   }
 
@@ -197,6 +200,24 @@ void main() {
     expect(q['from'], today);
     expect(q['to'], today);
     expect(q['type'], 'caja', reason: 'mantiene el tipo elegido');
+  });
+
+  testWidgets('reportes: filtro de sucursal que se conserva al cambiar de tipo', (tester) async {
+    branches = true;
+    addTearDown(() => branches = false);
+    final fake = await start(tester);
+    await openFromMenu(tester, 'Reportes');
+    await tester.tap(find.text('Resumen por área'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('branch-chips')), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'NORTE'));
+    await tester.pumpAndSettle();
+    expect(fake.last('GET /reports').url.queryParameters['branch_id'], '4');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Caja'));
+    await tester.pumpAndSettle();
+    final q = fake.last('GET /reports').url.queryParameters;
+    expect(q['type'], 'caja');
+    expect(q['branch_id'], '4', reason: 'la sucursal se mantiene al cambiar de reporte');
   });
 
   testWidgets('caja abierta: distintivo verde y el botón va directo al turno', (tester) async {

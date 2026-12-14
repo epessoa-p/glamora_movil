@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../session.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import 'analysis_screen.dart';
 import 'finance_report_screen.dart';
@@ -21,9 +22,10 @@ class ReportsScreen extends StatefulWidget {
 const _cards = [
   (
     title: 'Resumen por área',
-    detail: 'Ventas, servicios, clientes, inventario, compras y caja del período.',
+    detail: 'Ventas, servicios, clientes, inventario y compras del período.',
     icon: Icons.dashboard_customize_outlined,
     color: Color(0xFF6366F1),
+    // «caja» solo llega a quien no ve Finanzas (lo de Caja está en Finanzas).
     types: ['ventas', 'servicios', 'clientes', 'inventario', 'compras', 'caja'],
   ),
   (
@@ -42,7 +44,7 @@ const _cards = [
   ),
   (
     title: 'Finanzas',
-    detail: 'El dinero que entró y salió: resultados, movimientos de caja y cuentas, y cierres de caja.',
+    detail: 'El dinero que entró y salió: resultados, movimientos, cierres de caja y cuánto hay en cada moneda.',
     icon: Icons.account_balance_outlined,
     color: Color(0xFF0EA5E9),
     types: ['finanzas'],
@@ -150,6 +152,7 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
   Map<String, dynamic>? _data;
   String? _error;
   bool _loading = false;
+  late int? _branch = context.read<Session>().branchFilter;
 
   static const _presets = {'today': 'Hoy', 'week': '7 días', 'month': 'Este mes', 'last': 'Mes anterior'};
 
@@ -179,6 +182,7 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
         'type': ?_type,
         'from': ymd(_range.start),
         'to': ymd(_range.end),
+        'branch_id': ?_branch?.toString(),
       });
       if (mounted) {
         setState(() {
@@ -268,6 +272,19 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
                 ),
             ]),
           ),
+        // Sucursal: solo en los reportes que se separan por sucursal.
+        if (d != null && d['by_branch'] == true)
+          BranchChips(
+            branches: BranchChips.parse(d['branches']),
+            selected: _branch,
+            onSelected: (id) {
+              setState(() => _branch = id);
+              context.read<Session>().branchFilter = id;
+              _load();
+            },
+          )
+        else if (d != null && BranchChips.parse(d['branches']).length > 1)
+          const WholeSalonNote(),
         if (_loading && d != null) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: _error != null
@@ -287,7 +304,7 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
 
     return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-      Text('${shortDay(DateTime.parse(d['from'] as String))} al ${shortDay(DateTime.parse(d['to'] as String))} · montos en ${d['currency']}', style: TextStyle(color: muted, fontSize: 13)),
+      Text('${shortDay(DateTime.parse(d['from'] as String))} al ${shortDay(DateTime.parse(d['to'] as String))} · montos en ${d['currency']}${report['branch'] != null ? ' · ${report['branch']}' : ''}', style: TextStyle(color: muted, fontSize: 13)),
       const SizedBox(height: 10),
       // Indicadores en dos columnas
       LayoutBuilder(builder: (context, c) {

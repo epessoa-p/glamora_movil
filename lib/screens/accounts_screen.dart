@@ -69,7 +69,7 @@ class _AccountsTabState extends State<AccountsTab> {
   Widget build(BuildContext context) {
     final d = _data;
     final can = (d?['can'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final cur = '${d?['currency'] ?? 'Bs'}';
+    final cur = '${d?['currency'] ?? ''}';
     final accounts = ((d?['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>();
 
     return Scaffold(
@@ -193,7 +193,7 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
     final a = _a;
     final can = (a?['can'] as Map?)?.cast<String, dynamic>() ?? const {};
     // Cada cuenta en su moneda (las de otra moneda traen su símbolo).
-    final cur = '${a?['currency_symbol'] ?? context.read<Session>().me?.company.currencySymbol ?? 'Bs'}';
+    final cur = '${a?['currency_symbol'] ?? context.read<Session>().me?.company.currencySymbol ?? ''}';
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final movements = ((a?['movements'] as List?) ?? const []).cast<Map<String, dynamic>>();
     final active = a?['active'] == true;
@@ -220,6 +220,9 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
                           Text([a['type_label'], if (a['bank_name'] != null) a['bank_name'], if (a['account_number'] != null) a['account_number'], if (!active) 'Inactiva'].join(' · '), style: TextStyle(color: muted)),
                           const SizedBox(height: 6),
                           Text(money(_n(a['balance']), cur), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                          if (a['currency'] != null && a['balance_base'] != null)
+                            Text('≈ ${money(_n(a['balance_base']), context.read<Session>().me?.company.currencySymbol ?? '')} en la moneda base, al cambio de cada movimiento',
+                                key: const Key('account-balance-base'), style: TextStyle(color: muted, fontSize: 12)),
                           if (active && (can['move'] == true || can['expense'] == true)) ...[
                             const SizedBox(height: 12),
                             Wrap(spacing: 8, runSpacing: 8, children: [
@@ -354,7 +357,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final baseCur = context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+    final baseCur = context.read<Session>().me?.company.currencySymbol ?? '';
     // El monto inicial va en la moneda de la cuenta.
     final cur = widget.currencies.isEmpty || _currency == widget.currencies.first['code'] ? baseCur : (_currency ?? baseCur);
     final usesBank = _type == 'banco' || _type == 'billetera';
@@ -447,6 +450,10 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
   final _amount = TextEditingController();
   final _concept = TextEditingController();
   final _reference = TextEditingController();
+
+  /// Traspaso entre monedas: cuánto entra en la otra cuenta (se sugiere con el cambio de hoy).
+  final _other = TextEditingController();
+  bool _otherEdited = false;
   String _tab = 'move';
   String _direction = 'in';
   String? _destination;
@@ -471,6 +478,7 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
     _amount.dispose();
     _concept.dispose();
     _reference.dispose();
+    _other.dispose();
     super.dispose();
   }
 
@@ -501,7 +509,13 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
               'reference': _reference.text.trim().isEmpty ? null : _reference.text.trim(),
               if (_direction == 'in') ..._source.body,
             })
-          : await _api.post('/accounts/$_id/transfer', {'amount': amount, 'concept': concept, 'destination': _destination, 'movement_date': ymd(_date)});
+          : await _api.post('/accounts/$_id/transfer', {
+              'amount': amount,
+              'concept': concept,
+              'destination': _destination,
+              'movement_date': ymd(_date),
+              if (_crossTarget(_options) != null && double.tryParse(_other.text.replaceAll(',', '.')) != null) 'other_amount': double.tryParse(_other.text.replaceAll(',', '.')),
+            });
       if (!mounted) return;
       final message = '${(res as Map)['message']}';
       final messenger = ScaffoldMessenger.of(context);
@@ -519,10 +533,38 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
     }
   }
 
+  /// La cuenta destino, si es de otra moneda que esta (traspaso con cambio).
+  Map<String, dynamic>? _crossTarget(Map<String, dynamic>? o) {
+    if (_tab != 'transfer' || o == null || _destination == null || !_destination!.startsWith('cuenta:')) return null;
+    final id = int.tryParse(_destination!.substring(7));
+    final target = ((o['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>().where((a) => a['id'] == id).firstOrNull;
+    if (target == null || target['currency'] == widget.account['currency']) return null;
+    return target;
+  }
+
+  /// Lo que entra en la cuenta destino según el cambio de hoy (null si falta un cambio).
+  double? _suggestedOther(Map<String, dynamic> o, Map<String, dynamic> target) {
+    final amount = double.tryParse(_amount.text.replaceAll(',', '.'));
+    if (amount == null || amount <= 0) return null;
+    final self = ((o['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>().where((a) => a['id'] == _id).firstOrNull;
+    final fromRate = widget.account['currency'] == null ? 1.0 : (self?['to_base'] == null ? null : _n(self!['to_base']));
+    final toRate = target['currency'] == null ? 1.0 : (target['to_base'] == null ? null : _n(target['to_base']));
+    if (fromRate == null || toRate == null || toRate <= 0) return null;
+    return double.parse((amount * fromRate / toRate).toStringAsFixed(2));
+  }
+
+  void _refreshOther() {
+    final target = _crossTarget(_options);
+    if (target == null || _otherEdited) return;
+    final v = _suggestedOther(_options!, target);
+    _other.text = v == null ? '' : v.toStringAsFixed(2);
+  }
+
   @override
   Widget build(BuildContext context) {
     final o = _options;
-    final cur = '${o?['currency'] ?? 'Bs'}';
+    final cur = '${widget.account['currency_symbol'] ?? o?['currency'] ?? ''}';
+    final cross = _crossTarget(o);
     final others = ((o?['accounts'] as List?) ?? const []).cast<Map<String, dynamic>>().where((a) => a['id'] != _id).toList();
     final sessions = ((o?['sessions'] as List?) ?? const []).cast<Map<String, dynamic>>();
 
@@ -557,10 +599,16 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
                     isExpanded: true,
                     decoration: InputDecoration(labelText: 'Hacia', errorText: _fieldErrors['destination']),
                     items: [
-                      for (final a in others) DropdownMenuItem(value: 'cuenta:${a['id']}', child: Text('Cuenta: ${a['name']}')),
+                      for (final a in others) DropdownMenuItem(value: 'cuenta:${a['id']}', child: Text('Cuenta: ${a['name']}${a['currency'] != null ? ' (${a['currency']})' : ''}')),
                       for (final s in sessions) DropdownMenuItem(value: 'caja:${s['id']}', child: Text('Caja: ${s['name']}')),
                     ],
-                    onChanged: _saving ? null : (v) => setState(() => _destination = v),
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() {
+                              _destination = v;
+                              _otherEdited = false;
+                              _refreshOther();
+                            }),
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -570,7 +618,8 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
                       controller: _amount,
                       enabled: !_saving,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: 'Importe', prefixText: '$cur ', errorText: _fieldErrors['amount']),
+                      decoration: InputDecoration(labelText: cross != null ? 'Sale' : 'Importe', prefixText: '$cur ', errorText: _fieldErrors['amount']),
+                      onChanged: (_) => setState(_refreshOther),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -587,6 +636,22 @@ class _AccountMoveSheetState extends State<AccountMoveSheet> {
                     ),
                   ),
                 ]),
+                if (cross != null) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('transfer-other'),
+                    controller: _other,
+                    enabled: !_saving,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Entra en ${cross['name']}',
+                      prefixText: '${cross['symbol'] ?? o['currency']} ',
+                      helperText: _suggestedOther(o, cross) == null ? 'Falta el tipo de cambio de hoy: escribe cuánto entra' : 'Sugerido con el cambio de hoy; puedes ajustarlo',
+                      errorText: _fieldErrors['other_amount'],
+                    ),
+                    onChanged: (_) => _otherEdited = true,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: _concept,

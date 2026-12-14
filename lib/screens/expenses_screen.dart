@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import '../widgets/finance_widgets.dart';
 import '../widgets/payment_source.dart';
@@ -44,10 +45,16 @@ class _ExpensesTabState extends State<ExpensesTab> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final d = await _api.get('/expenses', {'from': ymd(_range.start), 'to': ymd(_range.end), 'group': widget.group});
+      final branch = context.read<Session>().branchFilter?.toString();
+      final d = await _api.get('/expenses', {
+        'from': ymd(_range.start),
+        'to': ymd(_range.end),
+        'group': widget.group,
+        'branch_id': ?branch,
+      });
       final basics = widget.group == 'basicos' ? await _api.get('/finance/basics', {if (_month != null) 'month': _month}) : null;
       // Lo pendiente no depende del periodo elegido.
-      final owed = widget.group == 'personal' && _can('commissions_view') ? await _api.get('/commissions/pending') : null;
+      final owed = widget.group == 'personal' && _can('commissions_view') ? await _api.get('/commissions/pending', {'branch_id': ?branch}) : null;
       if (!mounted) return;
       setState(() {
         _data = d as Map<String, dynamic>;
@@ -93,7 +100,7 @@ class _ExpensesTabState extends State<ExpensesTab> {
   Widget build(BuildContext context) {
     final d = _data;
     final can = (d?['can'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final cur = '${d?['currency'] ?? 'Bs'}';
+    final cur = '${d?['currency'] ?? ''}';
     final rows = ((d?['expenses'] as List?) ?? const []).cast<Map<String, dynamic>>();
 
     return Scaffold(
@@ -132,6 +139,21 @@ class _ExpensesTabState extends State<ExpensesTab> {
                         onPay: (s) => _new(categoryId: s['id'] as int, amount: s['last_amount'] == null ? null : _n(s['last_amount'])),
                         onAddService: _can('expense_categories_create') ? _newService : null,
                       ),
+                    BranchChips(
+                      branches: BranchChips.parse(d['branches']),
+                      selected: d['branch_id'] as int?,
+                      padding: EdgeInsets.zero,
+                      onSelected: (id) {
+                        context.read<Session>().branchFilter = id;
+                        _load();
+                      },
+                    ),
+                    if (d['branch_id'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('Los pagos desde una cuenta sin sucursal anotada solo salen en «Todas».',
+                            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                      ),
                     Card(
                       margin: const EdgeInsets.only(bottom: 12),
                       child: ListTile(
@@ -143,13 +165,13 @@ class _ExpensesTabState extends State<ExpensesTab> {
                       ),
                     ),
                     if (rows.isEmpty) const Padding(padding: EdgeInsets.only(top: 40), child: EmptyView(text: 'Sin gastos en el periodo.', icon: Icons.receipt_long_outlined)),
-                    for (final e in rows) _row(e, cur),
+                    for (final e in rows) _row(e, cur, showBranch: d['branch_id'] == null && BranchChips.parse(d['branches']).length > 1),
                   ]),
                 ),
     );
   }
 
-  Widget _row(Map<String, dynamic> e, String cur) {
+  Widget _row(Map<String, dynamic> e, String cur, {bool showBranch = false}) {
     final source = e['source'] as Map?;
     final cancelled = e['cancelled'] == true;
     return FinanceTile(
@@ -162,6 +184,7 @@ class _ExpensesTabState extends State<ExpensesTab> {
         if (e['category'] != null) '${e['category']}',
         if (e['paid_to'] != null) '${e['paid_to']}',
         _sourceLabel(source),
+        if (showBranch && e['branch'] != null) '${e['branch']}',
       ].join(' · '),
       onTap: () => _open(e, cur),
     );
@@ -373,7 +396,11 @@ class _OwedCard extends StatelessWidget {
                     Text('${p['count']} ${p['count'] == 1 ? 'comisión' : 'comisiones'} · desde el ${shortDay(DateTime.parse('${p['since']}'))}', style: TextStyle(fontSize: 12, color: muted)),
                   ]),
                 ),
-                Text(money(_n(p['total']), currency), style: const TextStyle(fontWeight: FontWeight.w700)),
+                // Multimoneda: lo que se le debe en cada moneda.
+                Text(
+                  _multiCurrency(p) ? _currencies(p).map((c) => '${c['symbol']} ${_n(c['amount']).toStringAsFixed(2)}').join(' · ') : money(_n(p['total']), currency),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
                 if (canPay) ...[
                   const SizedBox(width: 8),
                   FilledButton(
@@ -390,7 +417,13 @@ class _OwedCard extends StatelessWidget {
   }
 }
 
+/// Lo pendiente de una persona por moneda (la base, con currency null, primero).
+List<Map<String, dynamic>> _currencies(Map<String, dynamic> p) => ((p['currencies'] as List?) ?? const []).cast<Map<String, dynamic>>();
+
+bool _multiCurrency(Map<String, dynamic> p) => _currencies(p).length > 1 || _currencies(p).any((c) => c['currency'] != null);
+
 /// Pagar la liquidación de una persona, de su comisión más antigua hasta hoy.
+/// Con varias monedas se paga una a la vez (las propinas van con la base).
 class _SettleSheet extends StatefulWidget {
   const _SettleSheet({required this.pending, required this.currency});
 
@@ -405,6 +438,7 @@ class _SettleSheetState extends State<_SettleSheet> {
   Map<String, dynamic>? _options;
   SourceChoice? _source;
   bool _includeTips = false;
+  late String? _currency = _currencies(widget.pending).isEmpty ? null : _currencies(widget.pending).first['currency'] as String?;
   bool _saving = false;
   String? _error;
 
@@ -441,7 +475,8 @@ class _SettleSheetState extends State<_SettleSheet> {
       final res = await _api.post('/commissions/${p['personal_id']}/settle', {
         'period_start': p['since'],
         'period_end': ymd(DateTime.now()),
-        'include_tips': _includeTips,
+        'include_tips': _currency == null && _includeTips,
+        if (_currency != null) 'currency': _currency,
         ..._source!.body,
       });
       navigator.pop(true);
@@ -457,8 +492,11 @@ class _SettleSheetState extends State<_SettleSheet> {
   Widget build(BuildContext context) {
     final p = widget.pending;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final tips = _n(p['tips']);
-    final total = _n(p['total']) + (_includeTips ? tips : 0);
+    final row = _currencies(p).where((c) => c['currency'] == _currency).firstOrNull;
+    final tips = _currency == null ? _n(p['tips']) : 0.0;
+    final symbol = row == null ? widget.currency : '${row['symbol']}';
+    final commissions = row == null ? _n(p['total']) : _n(row['amount']);
+    final total = commissions + (_includeTips ? tips : 0);
     final o = _options;
 
     return Padding(
@@ -469,6 +507,25 @@ class _SettleSheetState extends State<_SettleSheet> {
           const SizedBox(height: 4),
           Text('Liquida ${p['count']} ${p['count'] == 1 ? 'comisión' : 'comisiones'} del ${shortDay(DateTime.parse('${p['since']}'))} a hoy.', style: TextStyle(fontSize: 12.5, color: muted)),
           const SizedBox(height: 12),
+          if (_multiCurrency(p)) ...[
+            Text('Moneda a pagar', style: TextStyle(fontSize: 12.5, color: muted)),
+            const SizedBox(height: 4),
+            Wrap(spacing: 8, children: [
+              for (final c in _currencies(p))
+                ChoiceChip(
+                  key: Key('settle-${c['currency'] ?? 'base'}'),
+                  label: Text('${c['symbol']} ${_n(c['amount']).toStringAsFixed(2)}'),
+                  selected: c['currency'] == _currency,
+                  onSelected: _saving ? null : (_) => setState(() => _currency = c['currency'] as String?),
+                ),
+            ]),
+            if (_currency != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Sale de una caja con efectivo en $_currency o de una cuenta en $_currency.', style: TextStyle(fontSize: 12, color: muted)),
+              ),
+            const SizedBox(height: 8),
+          ],
           if (tips > 0)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -478,11 +535,12 @@ class _SettleSheetState extends State<_SettleSheet> {
             ),
           Row(children: [
             const Expanded(child: Text('Total a pagar', style: TextStyle(fontWeight: FontWeight.w700))),
-            Text(money(total, widget.currency), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            Text(money(total, symbol), key: const Key('settle-total'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
           ]),
           const SizedBox(height: 14),
           if (o == null && _error == null) const Center(child: CircularProgressIndicator()),
-          if (o != null) PaymentSourcePicker(options: o, value: _source!, amount: total, enabled: !_saving, onChanged: (v) => setState(() => _source = v)),
+          // El saldo de cajas y cuentas está en la base: se compara con lo que vale en la base.
+          if (o != null) PaymentSourcePicker(options: o, value: _source!, amount: row == null ? total : _n(row['base']), enabled: !_saving, onChanged: (v) => setState(() => _source = v)),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600))),
           const SizedBox(height: 16),
           FilledButton.icon(

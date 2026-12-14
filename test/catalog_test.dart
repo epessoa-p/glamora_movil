@@ -85,7 +85,7 @@ void main() {
 
     await tester.tap(find.text('Agregar imagen'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Elegir de la galería'));
+    await tester.tap(find.byKey(const Key('source-gallery')));
     await tester.pumpAndSettle();
     expect(find.text('Cambiar'), findsOneWidget);
 
@@ -118,7 +118,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Agregar imagen'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tomar foto'));
+    await tester.tap(find.byKey(const Key('source-camera')));
     await tester.pumpAndSettle();
     await reveal(tester, find.widgetWithText(TextField, 'Nombre'));
     await tester.enterText(find.widgetWithText(TextField, 'Nombre'), 'MANICURE');

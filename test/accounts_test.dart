@@ -350,6 +350,111 @@ void main() {
     expect(find.text('Error'), findsOneWidget);
   });
 
+  // ---------------------------------------------------------------- Multimoneda (etapa 5)
+  Map<String, dynamic> fxOptions({double? usdtRate = 36.5}) => {
+        ...options(categories: [{'id': 1, 'name': 'COMIDA', 'type': 'general', 'frequency': null, 'active': true}]),
+        'accounts': [
+          {'id': 1, 'name': 'CAJA CHICA', 'balance': 500, 'balance_base': 500, 'currency': null, 'symbol': 'Bs', 'to_base': null},
+          {'id': 3, 'name': 'BINANCE', 'balance': 20, 'balance_base': 730, 'currency': 'USDT', 'symbol': 'USDT', 'to_base': usdtRate},
+        ],
+      };
+
+  testWidgets('transferir a una cuenta en otra moneda: sugiere cuánto entra y lo envía', (tester) async {
+    final fake = server(all);
+    fake.routes['GET /finance/options'] = (req) => FakeApi.json(fxOptions());
+    await start(tester, api: fake);
+    await openAccount(tester);
+    await tester.tap(find.text('Movimiento'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transferir').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Hacia'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cuenta: BINANCE (USDT)').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Sale'), '365');
+    await tester.pumpAndSettle();
+    final other = tester.widget<TextField>(find.byKey(const Key('transfer-other')));
+    expect(other.controller!.text, '10.00', reason: 'Bs 365 / 36,50 = USDT 10');
+    expect(find.text('Entra en BINANCE'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('transfer-other')), '9.9');
+    await tester.enterText(find.widgetWithText(TextField, 'Sale'), '366');
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('transfer-other'))).controller!.text, '9.9', reason: 'lo escrito a mano no se pisa');
+    await tester.tap(find.widgetWithText(FilledButton, 'Transferir'));
+    await tester.pumpAndSettle();
+    final body = fake.body('POST /accounts/1/transfer');
+    expect(body['destination'], 'cuenta:3');
+    expect(body['amount'], 366);
+    expect(body['other_amount'], 9.9);
+  });
+
+  testWidgets('transferir en la misma moneda no pide cuánto entra', (tester) async {
+    final fake = await start(tester);
+    await openAccount(tester);
+    await tester.tap(find.text('Movimiento'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transferir').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Hacia'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cuenta: BANCO BNB').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('transfer-other')), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'Importe'), '20');
+    await tester.tap(find.widgetWithText(FilledButton, 'Transferir'));
+    await tester.pumpAndSettle();
+    expect(fake.body('POST /accounts/1/transfer').containsKey('other_amount'), isFalse);
+  });
+
+  testWidgets('gasto desde una cuenta en USDT: el importe va en USDT y muestra el equivalente', (tester) async {
+    final fake = server(all);
+    fake.routes['GET /finance/options'] = (req) => FakeApi.json(fxOptions());
+    await start(tester, api: fake);
+    await openMenu(tester, 'Gastos');
+    await tester.tap(find.text('Nuevo gasto'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('source-account')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('BINANCE · USDT 20.00').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Importe'), '5');
+    await tester.pumpAndSettle();
+    expect(find.text('USDT '), findsOneWidget, reason: 'el prefijo del importe es la moneda de la cuenta');
+    expect(find.textContaining('≈ Bs 182.50'), findsOneWidget);
+    expect(find.textContaining('no alcanza'), findsNothing, reason: 'USDT 5 de 20');
+    await tester.enterText(find.widgetWithText(TextField, 'Importe'), '25');
+    await tester.pumpAndSettle();
+    expect(find.text('El saldo de esta cuenta no alcanza: tiene USDT 20.00.'), findsOneWidget);
+  });
+
+  testWidgets('gasto desde una cuenta en USDT sin el cambio de hoy: lo avisa', (tester) async {
+    final fake = server(all);
+    fake.routes['GET /finance/options'] = (req) => FakeApi.json(fxOptions(usdtRate: null));
+    await start(tester, api: fake);
+    await openMenu(tester, 'Gastos');
+    await tester.tap(find.text('Nuevo gasto'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('source-account')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('BINANCE · USDT 20.00').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('falta el tipo de cambio de hoy'), findsOneWidget);
+  });
+
+  testWidgets('cuenta en otra moneda: saldo en su moneda y el equivalente en la base', (tester) async {
+    final fake = server(all);
+    fake.routes['GET /accounts/1'] = (req) => FakeApi.json({
+          'id': 1, 'name': 'CAJA CHICA', 'type': 'billetera', 'type_label': 'Billetera digital', 'bank_name': null, 'account_number': null, 'notes': null, 'active': true,
+          'balance': 20, 'balance_base': 730, 'currency': 'USDT', 'currency_symbol': 'USDT', 'movements': [], 'has_movements': true, 'can': canAll,
+        });
+    await start(tester, api: fake);
+    await openAccount(tester);
+    expect(find.text('USDT 20.00'), findsOneWidget);
+    expect(find.byKey(const Key('account-balance-base')), findsOneWidget);
+    expect(find.textContaining('≈ Bs 730.00'), findsOneWidget);
+  });
+
   testWidgets('alta general: categoría, descripción, propone la cuenta y avisa si no alcanza', (tester) async {
     final fake = await start(tester);
     await openMenu(tester, 'Gastos');
@@ -437,6 +542,36 @@ void main() {
     expect(body['include_tips'], true);
     expect(body['financial_account_id'], 1);
     expect(find.text('Liquidación L-1 pagada.'), findsOneWidget);
+  });
+
+  testWidgets('personal: comisiones en varias monedas se pagan una moneda a la vez', (tester) async {
+    final api = server(all, owedPeople: [
+      {
+        'personal_id': 14, 'name': 'ANA PÉREZ', 'count': 3, 'total': 7, 'tips': 10, 'since': '2026-09-01',
+        'currencies': [
+          {'currency': null, 'symbol': 'Bs', 'amount': 4.63, 'base': 4.63, 'count': 2},
+          {'currency': 'USD', 'symbol': r'$', 'amount': 0.34, 'base': 2.37, 'count': 1},
+        ],
+      },
+    ]);
+    final fake = await start(tester, api: api);
+    await openMenu(tester, 'Gastos');
+    await goTab(tester, 'Personal');
+    expect(find.text(r'Bs 4.63 · $ 0.34'), findsOneWidget, reason: 'lo que se le debe en cada moneda');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Pagar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Moneda a pagar'), findsOneWidget);
+    expect(find.text('Bs 14.63'), findsNothing, reason: 'propinas apagadas al empezar');
+    await tester.tap(find.byKey(const Key('settle-USD')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Incluir propinas'), findsNothing, reason: 'las propinas van con la moneda base');
+    expect(tester.widget<Text>(find.byKey(const Key('settle-total'))).data, r'$ 0.34');
+    await tester.tap(find.text('Pagar liquidación'));
+    await tester.pumpAndSettle();
+    final body = fake.body('POST /commissions/14/settle');
+    expect(body['currency'], 'USD');
+    expect(body['include_tips'], false);
   });
 
   testWidgets('personal sin permiso de comisiones: no pide lo pendiente', (tester) async {

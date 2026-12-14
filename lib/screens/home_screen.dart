@@ -13,6 +13,7 @@ import 'clients_screen.dart';
 import 'commissions_screen.dart';
 import 'dashboard_screen.dart';
 import 'finance_screen.dart';
+import 'manual_screen.dart';
 import 'pos_screen.dart';
 import 'profile_screen.dart';
 import 'receivables_screen.dart';
@@ -203,6 +204,7 @@ class _HomeDrawer extends StatelessWidget {
           const Divider(indent: 16, endIndent: 16),
           if (me.can('reports')) _item(context, 'Reportes', Icons.insights_outlined, ModuleColors.reports, onTap: () => open(const ReportsScreen())),
           if (SettingsScreen.visibleFor(me)) _item(context, 'Configuración', Icons.settings_outlined, ModuleColors.settings, onTap: () => open(const SettingsScreen())),
+          _item(context, 'Manual de uso', Icons.menu_book_outlined, Brand.primary, onTap: () => open(const ManualScreen())),
           if (session.companies.length > 1)
             _item(context, 'Cambiar de salón', Icons.swap_horiz, Brand.primary, onTap: () {
               Navigator.pop(context);

@@ -5,6 +5,7 @@ import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
 import '../widgets/bar_chart.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 
 double _n(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -24,6 +25,8 @@ class AnalysisScreen extends StatefulWidget {
 
 class _AnalysisScreenState extends State<AnalysisScreen> {
   List<Map<String, dynamic>>? _tabs;
+  List<Map<String, dynamic>> _branches = const [];
+  late int? _branch = context.read<Session>().branchFilter;
   String? _error;
 
   @override
@@ -36,7 +39,12 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     setState(() => _error = null);
     try {
       final d = await context.read<Session>().api.get('/reports/analysis') as Map<String, dynamic>;
-      if (mounted) setState(() => _tabs = _list(d['tabs']));
+      if (mounted) {
+        setState(() {
+          _tabs = _list(d['tabs']);
+          _branches = BranchChips.parse(d['branches']);
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
@@ -59,7 +67,16 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           title: const Text('Análisis'),
           bottom: TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [for (final t in tabs) Tab(text: '${t['label']}')]),
         ),
-        body: TabBarView(children: [for (final t in tabs) _AnalysisTab(tab: '${t['key']}')]),
+        body: Column(children: [
+          BranchChips(branches: _branches, selected: _branch, onSelected: (id) {
+            setState(() => _branch = id);
+            context.read<Session>().branchFilter = id;
+          }),
+          Expanded(
+            // La clave con la sucursal hace que cada pestaña vuelva a cargar al cambiarla.
+            child: TabBarView(children: [for (final t in tabs) _AnalysisTab(key: ValueKey('${t['key']}-$_branch'), tab: '${t['key']}', branchId: _branch)]),
+          ),
+        ]),
       ),
     );
   }
@@ -67,9 +84,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
 /// Una pestaña: carga sus datos una vez y conserva el estado al cambiar de pestaña.
 class _AnalysisTab extends StatefulWidget {
-  const _AnalysisTab({required this.tab});
+  const _AnalysisTab({super.key, required this.tab, this.branchId});
 
   final String tab;
+  final int? branchId;
 
   @override
   State<_AnalysisTab> createState() => _AnalysisTabState();
@@ -93,14 +111,14 @@ class _AnalysisTabState extends State<_AnalysisTab> with AutomaticKeepAliveClien
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final d = await context.read<Session>().api.get('/reports/analysis', {'tab': widget.tab}) as Map<String, dynamic>;
+      final d = await context.read<Session>().api.get('/reports/analysis', {'tab': widget.tab, 'branch_id': ?widget.branchId?.toString()}) as Map<String, dynamic>;
       if (mounted) setState(() => _d = d);
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
   }
 
-  String get _cur => '${_d?['currency'] ?? 'Bs'}';
+  String get _cur => '${_d?['currency'] ?? ''}';
   String get _key => _byAmount ? 'amount' : 'count';
   String get _prevKey => _byAmount ? 'prev_amount' : 'prev_count';
   String _fmt(double v) => _byAmount ? money(v, _cur) : _qty(v);
@@ -124,7 +142,11 @@ class _AnalysisTabState extends State<_AnalysisTab> with AutomaticKeepAliveClien
       child: ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 24), children: switch (widget.tab) {
         'personal' => _personal(d),
         'top' => _top(d),
-        _ => _series(d),
+        _ => [
+            // Compras es de todo el salón aunque haya una sucursal elegida.
+            if (d['by_branch'] == false && BranchChips.parse(d['branches']).length > 1) const WholeSalonNote(padding: EdgeInsets.only(bottom: 10)),
+            ..._series(d),
+          ],
       }),
     );
   }

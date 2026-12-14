@@ -106,7 +106,14 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(child: _Kpi(label: 'Por cobrar', value: money(data.pending, cur), color: Brand.warning)),
+              Expanded(
+                child: _Kpi(
+                  label: 'Por cobrar',
+                  // Multimoneda: lo que se le debe en cada moneda («Bs. 50.00 · $ 5.63»).
+                  value: data.multiCurrency ? data.pendingByCurrency.map((c) => c.label).join(' · ') : money(data.pending, cur),
+                  color: Brand.warning,
+                ),
+              ),
               const SizedBox(width: 10),
               Expanded(child: _Kpi(label: 'Liquidado', value: money(data.settled, cur), color: Brand.success)),
             ],
@@ -190,7 +197,7 @@ class _ItemTile extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(money(c.amount, currency), style: TextStyle(fontWeight: FontWeight.w800, color: c.amount < 0 ? Brand.danger : null)),
+          Text(c.fxLabel ?? money(c.amount, currency), style: TextStyle(fontWeight: FontWeight.w800, color: c.amount < 0 ? Brand.danger : null)),
           const SizedBox(height: 2),
           Text(c.status, style: TextStyle(fontSize: 11, color: c.pending ? Brand.warning : Brand.success, fontWeight: FontWeight.w600)),
         ],

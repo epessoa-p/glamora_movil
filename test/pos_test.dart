@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glamora_movil/main.dart';
+import 'package:glamora_movil/screens/services_screen.dart';
 import 'package:glamora_movil/session.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'fake_api.dart';
@@ -63,6 +65,11 @@ void main() {
         {'id': 7, 'name': 'MARÍA LÓPEZ', 'phone': '70000001', 'document': null},
       ])
       ..on('POST /sales', {'message': 'Venta registrada: V-000090', 'sale': saleJson}, status: 201)
+      // Cobro de la cita armado por el servidor (cliente, servicio, profesional, precio de la cita).
+      ..on('GET /appointments/12/checkout', {
+        'ids': [12], 'message': 'Cobro de la cita de MARÍA LÓPEZ: 10:00 CORTE (ANA PÉREZ).', 'client': {'id': 7, 'name': 'MARÍA LÓPEZ'},
+        'personal_id': 14, 'branch_id': null, 'lines': [{'service_id': 21, 'name': 'CORTE', 'price': 100, 'personal_id': 14}],
+      })
       ..on('GET /sales', {
         'date': '2026-10-29', 'currency': 'Bs', 'scope': 'all', 'can_all': true,
         'totals': {'count': 1, 'total': 100, 'tips': 10, 'by_method': [{'method': 'Efectivo', 'amount': 100, 'count': 1}]},
@@ -193,6 +200,138 @@ void main() {
     expect(find.text('Nueva venta'), findsOneWidget);
   });
 
+  testWidgets('cobrar: la regla de redondeo de la empresa limita precio y propina', (tester) async {
+    final fake = server();
+    final me = meJson(abilities: abilities);
+    (me['company'] as Map<String, dynamic>)
+      ..['amount_step'] = 0.5
+      ..['amount_step_hint'] = 'Enteros y medios (ej.: 2 · 2.50 · 3 · 3.50)';
+    fake.on('GET /me', me);
+    final session = Session(fake.client(), MemorySessionStore()..values.addAll({'token': 't', 'company_id': '2'}));
+    await tester.pumpWidget(GlamoraApp(session: session));
+    await session.restore();
+    await tester.pumpAndSettle();
+    expect(session.me!.company.amountStep, 0.5);
+    await openFromMenu(tester, 'Cobrar');
+
+    await tester.tap(find.text('Agregar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CORTE'));
+    await tester.pumpAndSettle();
+
+    // Precio 2.70: no se acepta; 2.50 sí.
+    await tester.tap(find.textContaining('c/u'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('price-input')), '2.70');
+    await tester.pump();
+    expect(find.textContaining('Regla de redondeo: Enteros y medios'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('price-apply'))).onPressed, isNull);
+    await tester.enterText(find.byKey(const Key('price-input')), '2.50');
+    await tester.pump();
+    expect(find.textContaining('Regla de redondeo'), findsNothing);
+    await tester.tap(find.byKey(const Key('price-apply')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(fake.body('POST /pos/quote')['items'], [{'service_id': 21, 'quantity': 1, 'unit_price': 2.5}]);
+
+    // Propina 1.30: avisa y no deja cobrar; 1.50 sí.
+    await tester.enterText(find.widgetWithText(TextField, 'Propina'), '1.30');
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(find.textContaining('Propina: Regla de redondeo'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.ancestor(of: chargeButton(), matching: find.byType(FilledButton))).onPressed, isNull);
+    await tester.enterText(find.widgetWithText(TextField, 'Propina'), '1.50');
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(find.textContaining('Regla de redondeo'), findsNothing);
+    expect(tester.widget<FilledButton>(find.ancestor(of: chargeButton(), matching: find.byType(FilledButton))).onPressed, isNotNull);
+  });
+  testWidgets('cobrar: el catálogo y la venta muestran la foto del servicio', (tester) async {
+    final fake = server();
+    final options = jsonDecode(utf8.decode(fake.routes['GET /pos/options']!(http.Request('GET', Uri.parse('https://test.local'))).bodyBytes)) as Map<String, dynamic>;
+    (options['catalog'] as List)[0]['image'] = 'https://test.local/storage/corte.jpg';
+    fake.on('GET /pos/options', options);
+    final session = Session(fake.client(), MemorySessionStore()..values.addAll({'token': 't', 'company_id': '2'}));
+    await tester.pumpWidget(GlamoraApp(session: session));
+    await session.restore();
+    await tester.pumpAndSettle();
+    await openFromMenu(tester, 'Cobrar');
+    await tester.tap(find.text('Agregar'));
+    await tester.pumpAndSettle();
+    final thumbs = tester.widgetList<ServiceThumb>(find.byType(ServiceThumb)).toList();
+    expect(thumbs.length, 3, reason: 'con fotos en el catálogo, cada fila lleva la suya o un recuadro');
+    expect(thumbs.where((t) => t.url == 'https://test.local/storage/corte.jpg'), hasLength(1));
+    await tester.tap(find.text('CORTE'));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<ServiceThumb>(find.byType(ServiceThumb)).where((t) => t.url == 'https://test.local/storage/corte.jpg'), hasLength(1), reason: 'la línea de la venta también');
+  });
+
+  testWidgets('cobrar: sin foto se ve el icono de su tipo, grande', (tester) async {
+    final fake = await start(tester);
+    await openFromMenu(tester, 'Cobrar');
+    await tester.tap(find.text('Agregar'));
+    await tester.pumpAndSettle();
+    final thumbs = tester.widgetList<ServiceThumb>(find.byType(ServiceThumb)).toList();
+    expect(thumbs, hasLength(3), reason: 'cada fila del catálogo lleva su recuadro aunque no haya fotos');
+    expect(thumbs.map((t) => t.icon), containsAll([Icons.content_cut, Icons.inventory_2_outlined]));
+    await tester.tap(find.text('CERA'));
+    await tester.pumpAndSettle();
+    final line = tester.widgetList<ServiceThumb>(find.byType(ServiceThumb)).single;
+    expect(line.icon, Icons.inventory_2_outlined, reason: 'la línea del producto muestra la caja');
+    expect(fake, isNotNull);
+  });
+  testWidgets('cobrar: la caja decide la sucursal y trae el stock de su almacén', (tester) async {
+    final fake = server();
+    final options = jsonDecode(utf8.decode(fake.routes['GET /pos/options']!(http.Request('GET', Uri.parse('https://test.local'))).bodyBytes)) as Map<String, dynamic>;
+    options['cash_sessions'] = [
+      {'id': 6, 'name': 'CAJA CENTRO', 'branch_id': 3, 'branch': 'CENTRO', 'mine': true},
+      {'id': 7, 'name': 'CAJA NORTE', 'branch_id': 4, 'branch': 'NORTE', 'mine': false},
+    ];
+    options['multi_branch'] = true;
+    options['default_branch'] = 3;
+    options['default_branch_name'] = 'CENTRO';
+    options['specialists'] = [
+      {'id': 14, 'name': 'ANA PÉREZ', 'branch_id': 3, 'branch': 'CENTRO'},
+    ];
+    fake.on('GET /pos/options', options);
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    fake.on('GET /pos/stock', {
+      'branch_id': 4,
+      'items': [
+        {'kind': 'product', 'id': 31, 'stock': 3},
+        {'kind': 'product', 'id': 32, 'stock': 0},
+      ],
+    });
+    final session = Session(fake.client(), MemorySessionStore()..values.addAll({'token': 't', 'company_id': '2'}));
+    await tester.pumpWidget(GlamoraApp(session: session));
+    await session.restore();
+    await tester.pumpAndSettle();
+    await openFromMenu(tester, 'Cobrar');
+    await tester.tap(find.text('Agregar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CORTE'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sucursal CENTRO: la de la caja'), findsOneWidget, reason: 'propone la caja que abrió el mismo usuario');
+    expect(find.byKey(const Key('pos-cash-warning')), findsNothing, reason: 'cobra en su sucursal');
+    expect(find.byKey(const Key('pos-principal-branch')), findsNothing, reason: 'Ana es de CENTRO, como la caja');
+    expect(find.text('CAJA CENTRO · CENTRO · la tuya'), findsOneWidget);
+    expect(fake.requests.where((r) => r.url.path.endsWith('/pos/stock')), isEmpty, reason: 'su sucursal: el stock ya vino con el catálogo');
+
+    await tester.tap(find.text('CAJA CENTRO · CENTRO · la tuya'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CAJA NORTE · NORTE').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Tu sucursal es CENTRO y estás cobrando en la caja de NORTE: la venta quedará en NORTE.'), findsOneWidget,
+        reason: 'puede cubrir otra sucursal, pero se le avisa');
+    expect(find.text('Es de CENTRO: la venta queda en la sucursal de la caja'), findsOneWidget);
+    expect(find.text('ANA PÉREZ · de CENTRO'), findsOneWidget);
+    expect(fake.last('GET /pos/stock').url.queryParameters['branch'], '4');
+
+    await tester.tap(find.text('Agregar').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Stock 3'), findsOneWidget, reason: 'SHAMPOO: hay 3 en NORTE');
+    expect(find.textContaining('Sin stock'), findsOneWidget, reason: 'CERA: no hay en NORTE');
+  });
   testWidgets('cobrar desde una cita: precarga clienta, servicio y profesional', (tester) async {
     final fake = await start(tester);
     await tester.tap(find.text('MARÍA LÓPEZ'));
@@ -203,7 +342,8 @@ void main() {
     final q = fake.body('POST /pos/quote');
     expect(q['client_id'], 7);
     expect(q['personal_id'], 14);
-    expect(q['items'], [{'service_id': 21, 'quantity': 1, 'unit_price': 100}]);
+    expect(q['items'], [{'service_id': 21, 'quantity': 1, 'unit_price': 100, 'personal_id': 14}]);
+    expect(q['appointment_ids'], [12], reason: 'al cobrar, la cita queda ligada a la venta');
     expect(find.text('Cobrar Bs 100.00'), findsOneWidget);
   });
 

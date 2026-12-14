@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 
 double _n(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -25,11 +26,12 @@ class _ProfitScreenState extends State<ProfitScreen> {
   String _preset = 'mes';
   DateTimeRange? _custom;
   String _scope = 'ambos';
+  late int? _branch = context.read<Session>().branchFilter;
   final _lowMargin = <String, bool>{};
   Map<String, dynamic>? _d;
   String? _error;
 
-  String get _cur => context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+  String get _cur => context.read<Session>().me?.company.currencySymbol ?? '';
 
   @override
   void initState() {
@@ -45,6 +47,7 @@ class _ProfitScreenState extends State<ProfitScreen> {
         if (_custom == null) 'preset': _preset,
         if (_custom != null) 'from': ymd(_custom!.start),
         if (_custom != null) 'to': ymd(_custom!.end),
+        'branch_id': ?_branch?.toString(),
       });
       if (mounted) setState(() => _d = d as Map<String, dynamic>);
     } catch (e) {
@@ -91,6 +94,16 @@ class _ProfitScreenState extends State<ProfitScreen> {
             ChoiceChip(label: const Text('Elegir'), selected: _custom != null, onSelected: (_) => _pickRange()),
           ]),
         ),
+        if (d != null)
+          BranchChips(
+            branches: BranchChips.parse(d['branches']),
+            selected: _branch,
+            onSelected: (id) {
+              setState(() => _branch = id);
+              context.read<Session>().branchFilter = id;
+              _load();
+            },
+          ),
         if (d != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),

@@ -7,6 +7,7 @@ import '../session.dart';
 import '../theme.dart';
 import '../util/contact.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import '../widgets/shell.dart';
 import 'appointment_form_screen.dart';
@@ -30,6 +31,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
   bool _loading = true;
   String? _error;
   List<Appointment> _items = [];
+  List<Map<String, dynamic>> _branches = const [];
   AgendaOptions? _options;
 
   ApiClient get _api => context.read<Session>().api;
@@ -58,6 +60,8 @@ class _AgendaScreenState extends State<AgendaScreen> {
           'date': ymd(_week ? _weekStart : _day),
           if (_week) 'days': 7,
           if (mine) 'personal_id': _me.personal!.id,
+          // La sucursal solo recorta la vista del equipo.
+          if (!mine) 'branch_id': ?context.read<Session>().branchFilter?.toString(),
         }),
         if (_options == null) _api.get('/agenda/options'),
       ]);
@@ -65,6 +69,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
       setState(() {
         final data = results[0] as Map<String, dynamic>;
         _items = (data['appointments'] as List).whereType<Map<String, dynamic>>().map(Appointment.fromJson).toList();
+        _branches = BranchChips.parse(data['branches']);
         if (results.length > 1) _options = AgendaOptions.fromJson(results[1] as Map<String, dynamic>);
         _loading = false;
       });
@@ -108,6 +113,27 @@ class _AgendaScreenState extends State<AgendaScreen> {
     _goTo(created.startsAt);
   }
 
+  /// Cobro de una cita (datos de /appointments/{id}/checkout): al volver, recarga.
+  Future<void> _charge(Map<String, dynamic> c) async {
+    final client = c['client'] as Map<String, dynamic>?;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PosScreen(
+          client: client == null ? null : ClientInfo.fromJson(client),
+          specialistId: c['personal_id'] as int?,
+          appointmentIds: [for (final id in (c['ids'] as List)) id as int],
+          notice: c['message'] as String?,
+          lines: [
+            for (final l in (c['lines'] as List).cast<Map<String, dynamic>>())
+              CartLine(kind: 'service', id: l['service_id'] as int, name: '${l['name']}', price: (l['price'] as num).toDouble(), personalId: l['personal_id'] as int?),
+          ],
+        ),
+      ),
+    );
+    if (mounted) _load();
+  }
+
   Future<void> _open(Appointment a) async {
     final result = await showModalBottomSheet<(Appointment, String)>(
       context: context,
@@ -120,6 +146,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
         canChange: a.isMine || _me.can('appointments_edit'),
         api: _api,
         currency: _me.company.currencySymbol,
+        onCharge: _charge,
       ),
     );
     if (result == null || !mounted) return;
@@ -187,6 +214,15 @@ class _AgendaScreenState extends State<AgendaScreen> {
                   },
                 ),
               ),
+            ),
+          if (!(_onlyMine && me.personal != null) && BranchChips.visible(_branches))
+            BranchChips(
+              branches: _branches,
+              selected: context.read<Session>().branchFilter,
+              onSelected: (id) {
+                setState(() => context.read<Session>().branchFilter = id);
+                _load();
+              },
             ),
           Expanded(child: _body()),
         ],
@@ -364,6 +400,16 @@ class AppointmentCard extends StatelessWidget {
                             padding: EdgeInsets.only(top: 4),
                             child: Text('Fuera de horario', style: TextStyle(color: Brand.warning, fontSize: 12, fontWeight: FontWeight.w600)),
                           ),
+                        if (a.saleId != null)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 4),
+                            child: Text('✔ Cobrada', style: TextStyle(color: Color(0xFF047857), fontSize: 12, fontWeight: FontWeight.w700)),
+                          )
+                        else if (a.unpaid)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 4),
+                            child: Text('Sin cobrar', style: TextStyle(color: Brand.warning, fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
                       ],
                     ),
                   ),
@@ -392,6 +438,7 @@ class AppointmentSheet extends StatefulWidget {
     required this.canChange,
     required this.api,
     required this.currency,
+    this.onCharge,
   });
 
   final Appointment appointment;
@@ -400,6 +447,9 @@ class AppointmentSheet extends StatefulWidget {
   final bool canChange;
   final ApiClient api;
   final String currency;
+
+  /// Abre el punto de venta con el cobro de la cita (lo arma el servidor).
+  final Future<void> Function(Map<String, dynamic> checkout)? onCharge;
 
   @override
   State<AppointmentSheet> createState() => _AppointmentSheetState();
@@ -438,18 +488,31 @@ class _AppointmentSheetState extends State<AppointmentSheet> {
     }
   }
 
-  /// Abre el cobro con la clienta, el servicio y el profesional de la cita.
-  void _charge() {
-    final a = widget.appointment;
-    final nav = Navigator.of(context);
-    nav.pop();
-    nav.push(MaterialPageRoute(
-      builder: (_) => PosScreen(
-        client: a.client,
-        specialistId: a.personal?.id,
-        lines: [if (a.service != null) CartLine(kind: 'service', id: a.service!.id, name: a.service!.name, price: a.price)],
-      ),
-    ));
+  /// Llegó el cliente: la cita pasa a «En atención».
+  Future<void> _attend() async {
+    final s = widget.statuses.where((x) => x.key == 'en_atencion').firstOrNull;
+    if (s != null) await _change(s);
+  }
+
+  /// Pide al servidor el cobro armado (cliente, servicios, otras citas del día) y abre el punto de venta.
+  Future<void> _charge() async {
+    setState(() {
+      _saving = 'charge';
+      _error = null;
+    });
+    try {
+      final data = await widget.api.get('/appointments/${widget.appointment.id}/checkout') as Map<String, dynamic>;
+      if (!mounted) return;
+      Navigator.pop(context);
+      await widget.onCharge?.call(data);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(e);
+          _saving = null;
+        });
+      }
+    }
   }
 
   /// Mensaje de WhatsApp con el recordatorio de la cita.
@@ -467,7 +530,10 @@ class _AppointmentSheetState extends State<AppointmentSheet> {
     final me = context.read<Session>().me;
     final canReschedule = widget.canChange && (a.status == 'pendiente' || a.status == 'confirmada');
     final canSeeClient = a.client != null && (me?.can('clients_view') ?? false);
-    final canCharge = (me?.can('sales_create') ?? false) && a.status != 'cancelada' && a.status != 'no_show';
+    final canSell = (me?.can('sales_create') ?? false) && widget.onCharge != null;
+    // Paso siguiente: Atender (agendada) → Cobrar (atendida) → Cobrada.
+    final canAttend = widget.canChange && a.canAttend && widget.statuses.any((s) => s.key == 'en_atencion');
+    final canCharge = canSell && a.canCharge && !canAttend;
 
     Widget row(IconData icon, String text) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -522,13 +588,52 @@ class _AppointmentSheetState extends State<AppointmentSheet> {
                 ],
               ),
             ],
-            if (canCharge) ...[
-              const SizedBox(height: 10),
+            if (a.saleId != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const ValueKey('appt-paid'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFD1FAE5), borderRadius: BorderRadius.circular(12)),
+                child: Row(children: [
+                  const Icon(Icons.check_circle, color: Color(0xFF047857)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Atendida y cobrada${a.saleNumber != null ? ' · venta ${a.saleNumber}' : ''}', style: const TextStyle(color: Color(0xFF047857), fontWeight: FontWeight.w700))),
+                ]),
+              ),
+            ] else if (canAttend) ...[
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
+                  key: const ValueKey('appt-attend'),
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
+                  onPressed: _saving == null ? _attend : null,
+                  icon: _saving == 'en_atencion'
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.how_to_reg),
+                  label: const Text('Atender'),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('¿Llegó el cliente? Pulsa Atender; al terminar, Cobrar.', style: TextStyle(color: muted, fontSize: 12)),
+              ),
+            ] else if (canCharge) ...[
+              const SizedBox(height: 12),
+              if (a.unpaid)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 6),
+                  child: Text('Atendida y sin cobrar', style: TextStyle(color: Brand.warning, fontWeight: FontWeight.w700)),
+                ),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const ValueKey('appt-charge'),
                   onPressed: _saving == null ? _charge : null,
-                  icon: const Icon(Icons.point_of_sale),
+                  icon: _saving == 'charge'
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.point_of_sale),
                   label: Text('Cobrar ${money(a.price, widget.currency)}'),
                 ),
               ),

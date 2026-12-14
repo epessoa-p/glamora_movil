@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 
 double _n(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -13,8 +14,8 @@ List<Map<String, dynamic>> _list(dynamic v) => ((v as List?) ?? const []).cast<M
 
 String _dmy(String ymd) => DateFormat('dd/MM/yyyy').format(DateTime.parse(ymd));
 
-/// Reporte de finanzas: el dinero que entró y salió, en tres pestañas que
-/// comparten el período.
+/// Reporte de finanzas: el dinero que entró y salió, y cuánto hay en cada
+/// moneda, en cuatro pestañas que comparten el período.
 class FinanceReportScreen extends StatefulWidget {
   const FinanceReportScreen({super.key});
 
@@ -64,7 +65,7 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Finanzas'),
@@ -72,6 +73,7 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
             Tab(icon: Icon(Icons.assignment_outlined), text: 'Resultados'),
             Tab(icon: Icon(Icons.swap_vert), text: 'Movimientos'),
             Tab(icon: Icon(Icons.lock_outline), text: 'Cierres'),
+            Tab(icon: Icon(Icons.currency_exchange), text: 'Por moneda'),
           ]),
         ),
         body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -108,6 +110,7 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
               _ResultsTab(period: _period, onData: _onData),
               _MovementsTab(period: _period, onData: _onData),
               _ClosingsTab(period: _period, onData: _onData),
+              _CurrenciesTab(period: _period, onData: _onData),
             ]),
           ),
         ]),
@@ -127,7 +130,7 @@ abstract class _TabState<T extends _ReportTab> extends State<T> with AutomaticKe
   Map<String, String> get filters => const {};
   List<Widget> content(Map<String, dynamic> d, Color muted);
 
-  String get cur => context.read<Session>().me?.company.currencySymbol ?? 'Bs';
+  String get cur => context.read<Session>().me?.company.currencySymbol ?? '';
 
   @override
   bool get wantKeepAlive => true;
@@ -209,6 +212,7 @@ class _ResultsTabState extends _TabState<_ResultsTab> {
     final profit = _n(d['profit']);
     final capital = (d['capital'] as Map).cast<String, dynamic>();
     final unregistered = (d['sales_without_cash'] as Map).cast<String, dynamic>();
+    final byCurrency = ((d['by_currency'] as List?) ?? const []).cast<Map<String, dynamic>>();
 
     return [
       _side('Ingresos', 'Total ingresos', Icons.trending_up, Brand.success, (d['income'] as Map).cast<String, dynamic>(), muted),
@@ -246,6 +250,30 @@ class _ResultsTabState extends _TabState<_ResultsTab> {
           ]),
         ),
       ),
+      if (byCurrency.any((r) => r['currency'] != null))
+        Card(
+          key: const Key('collected-by-currency'),
+          margin: const EdgeInsets.only(bottom: 10),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.currency_exchange, color: Brand.primary, size: 20),
+                SizedBox(width: 8),
+                Text('Cobrado por moneda', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              ]),
+              const SizedBox(height: 8),
+              for (final r in byCurrency)
+                _row(
+                  '${r['currency'] ?? 'Moneda base'} · ${_n(r['count']).toInt()}',
+                  r['currency'] == null ? money(_n(r['amount']), cur) : '${money(_n(r['amount']), '${r['symbol']}')}  ≈ ${money(_n(r['base']), cur)}',
+                  bold: true,
+                ),
+              const SizedBox(height: 4),
+              Text('Ventas y abonos del período, en la moneda en que se pagaron. El equivalente es al cambio de cada cobro.', style: TextStyle(color: muted, fontSize: 12.5)),
+            ]),
+          ),
+        ),
       if (_n(unregistered['count']) > 0)
         Card(
           margin: const EdgeInsets.only(bottom: 10),
@@ -475,14 +503,28 @@ class _ClosingsTabState extends _TabState<_ClosingsTab> {
   @override
   String get tab => 'cierres';
 
+  /// Cierres se puede ver por sucursal (la misma del Panel y la Agenda).
+  @override
+  Map<String, String> get filters => {'branch_id': ?context.read<Session>().branchFilter?.toString()};
+
   String _at(dynamic v) => v == null ? '' : DateFormat('dd/MM HH:mm').format(DateTime.parse('$v'));
 
   @override
   List<Widget> content(Map<String, dynamic> d, Color muted) {
+    final branches = BranchChips(
+      branches: BranchChips.parse(d['branches']),
+      selected: d['branch_id'] as int?,
+      padding: EdgeInsets.zero,
+      onSelected: (id) {
+        context.read<Session>().branchFilter = id;
+        load();
+      },
+    );
     final sessions = _list(d['sessions']);
     final count = _n(d['count']).toInt();
     if (sessions.isEmpty) {
       return [
+        branches,
         Padding(
           padding: const EdgeInsets.only(top: 60),
           child: Center(child: Text('No hay turnos de caja en el período.', style: TextStyle(color: muted))),
@@ -490,6 +532,7 @@ class _ClosingsTabState extends _TabState<_ClosingsTab> {
       ];
     }
     return [
+      branches,
       if (count > sessions.length)
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -536,9 +579,18 @@ class _ClosingsTabState extends _TabState<_ClosingsTab> {
             const SizedBox(height: 6),
             Text('Conteo: ${count.map((c) => '${c['qty']} × ${_n(c['value']) == _n(c['value']).roundToDouble() ? _n(c['value']).toStringAsFixed(0) : _n(c['value']).toStringAsFixed(2)}').join(' · ')}', style: small),
           ],
+          // Multimoneda: el cajón de cada moneda adicional, en esa moneda.
+          for (final c in _list(s['currencies'])) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Efectivo en ${c['currency']}: esperado ${c['symbol']} ${_n(c['expected']).toStringAsFixed(2)}'
+              '${c['counted'] != null ? ' · contado ${_n(c['counted']).toStringAsFixed(2)} · ${_n(c['difference']).abs() < 0.005 ? 'exacto' : (_n(c['difference']) > 0 ? 'sobran ' : 'faltan ') + _n(c['difference']).abs().toStringAsFixed(2)}' : (s['status'] == 'closed' ? ' · sin contar' : '')}',
+              style: small.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ],
           if (others.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('Otros medios${legacy ? '' : ' (no se cuentan)'}: ${others.map((o) => '${o['method']} ${money(_n(o['amount']), cur)}').join(' · ')}', style: small),
+            Text('Otros medios${legacy ? '' : ' (no se cuentan)'}: ${others.map((o) => '${o['method']} ${money(_n(o['amount']), cur)}${o['fx'] != null ? ' (${o['fx']['symbol']} ${_n(o['fx']['amount']).toStringAsFixed(2)})' : ''}').join(' · ')}', style: small),
           ],
         ]),
       ),
@@ -548,5 +600,107 @@ class _ClosingsTabState extends _TabState<_ClosingsTab> {
   Widget _difference(double diff) {
     if (diff.abs() < 0.005) return _row('Diferencia', 'Exacto', color: Brand.success, bold: true);
     return _row('Diferencia', '${diff > 0 ? 'Sobrante' : 'Faltante'} ${money(diff.abs(), cur)}', color: Brand.danger, bold: true);
+  }
+}
+// ------------------------------------------------------------------ Por moneda
+
+class _CurrenciesTab extends _ReportTab {
+  const _CurrenciesTab({required super.period, required super.onData});
+
+  @override
+  State<_CurrenciesTab> createState() => _CurrenciesTabState();
+}
+
+/// Cuánto hay hoy en cada moneda y dónde (cuentas y cajas), con su
+/// equivalente al cambio de hoy, y lo que entró y salió en el período.
+class _CurrenciesTabState extends _TabState<_CurrenciesTab> {
+  @override
+  String get tab => 'monedas';
+
+  String _amt(dynamic symbol, dynamic n) => '$symbol ${NumberFormat('#,##0.00', 'en_US').format(_n(n))}';
+
+  @override
+  List<Widget> content(Map<String, dynamic> d, Color muted) {
+    final list = _list(d['currencies']);
+    final missing = ((d['missing'] as List?) ?? const []).map((e) => '$e').toList();
+    final small = TextStyle(color: muted, fontSize: 12.5);
+    return [
+      Card(
+        key: const Key('currencies-total'),
+        child: Container(
+          decoration: const BoxDecoration(border: Border(left: BorderSide(color: Brand.primary, width: 4))),
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Todo el dinero, hoy, en ${d['base']}', style: small),
+            Text(money(_n(d['grand_total']), cur), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final c in list) Chip(visualDensity: VisualDensity.compact, label: Text('${_amt(c['symbol'], c['total'])} ${c['currency']}')),
+            ]),
+          ]),
+        ),
+      ),
+      if (missing.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('Falta el tipo de cambio de ${missing.join(', ')}: no entra en el total.', style: small.copyWith(color: Brand.warning)),
+        ),
+      for (final c in list) _currency(c, muted),
+      Padding(padding: const EdgeInsets.only(top: 4), child: Text('${d['note'] ?? ''}', style: small)),
+    ];
+  }
+
+  Widget _currency(Map<String, dynamic> c, Color muted) {
+    final small = TextStyle(color: muted, fontSize: 12.5);
+    final base = c['is_base'] == true;
+    final rate = c['rate'] as Map<String, dynamic>?;
+    final places = _list(c['places']);
+    return Card(
+      key: Key('currency-${c['currency']}'),
+      margin: const EdgeInsets.only(top: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            StatusPill(label: '${c['currency']}', color: base ? muted : Brand.primary),
+            const SizedBox(width: 8),
+            Expanded(child: Text('${c['name']}${base ? ' · base' : ''}', style: const TextStyle(fontWeight: FontWeight.w700))),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(_amt(c['symbol'], c['total']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              if (!base) Text(c['equivalent'] != null ? '≈ ${money(_n(c['equivalent']), cur)}' : 'Sin tipo de cambio', style: small),
+            ]),
+          ]),
+          if (rate != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('${rate['label']}${rate['today'] == true ? '' : ' · del ${_dmy('${rate['date']}')} (no hay de hoy)'}',
+                  style: small.copyWith(color: rate['today'] == true ? muted : Brand.warning)),
+            ),
+          const Divider(height: 18),
+          if (places.isEmpty) Text('No hay dinero guardado en esta moneda.', style: small),
+          for (final p in places)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                Icon(p['kind'] == 'caja' ? Icons.point_of_sale_outlined : Icons.account_balance_outlined, size: 18, color: muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${p['name']}'),
+                    Text('${p['detail']}', style: small),
+                  ]),
+                ),
+                Text(_amt(c['symbol'], p['amount']), style: TextStyle(fontWeight: FontWeight.w700, color: _n(p['amount']) < 0 ? Brand.danger : null)),
+              ]),
+            ),
+          const Divider(height: 18),
+          Row(children: [
+            Expanded(child: Text('Entró ${_amt(c['symbol'], c['in'])}', style: const TextStyle(color: Brand.success, fontSize: 12.5))),
+            Text('Salió ${_amt(c['symbol'], c['out'])}', style: const TextStyle(color: Brand.danger, fontSize: 12.5)),
+          ]),
+          Text('en el período', style: small),
+        ]),
+      ),
+    );
   }
 }

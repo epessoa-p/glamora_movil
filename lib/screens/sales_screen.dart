@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../util/format.dart';
+import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import 'pos_screen.dart';
 
@@ -36,7 +37,13 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final d = await context.read<Session>().api.get('/sales', {'date': ymd(_day), if (_mine) 'mine': '1'});
+      final session = context.read<Session>();
+      final d = await session.api.get('/sales', {
+        'date': ymd(_day),
+        if (_mine) 'mine': '1',
+        // La sucursal solo recorta las del salón (las propias se ven todas).
+        if (!_mine) 'branch_id': ?session.branchFilter?.toString(),
+      });
       if (mounted) setState(() => _data = d as Map<String, dynamic>);
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -92,6 +99,15 @@ class _SalesScreenState extends State<SalesScreen> {
               },
             ),
           ),
+        if (!_mine && d != null)
+          BranchChips(
+            branches: BranchChips.parse(d['branches']),
+            selected: d['branch_id'] as int?,
+            onSelected: (id) {
+              context.read<Session>().branchFilter = id;
+              _load();
+            },
+          ),
         Expanded(
           child: _error != null
               ? ErrorView(message: _error!, onRetry: _load)
@@ -131,7 +147,11 @@ class _SalesScreenState extends State<SalesScreen> {
               if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
               ListTile(
                 title: Text('${s['client']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('${s['number']} · ${hm(wallTime(s['at'] as String))} · ${s['method']}'),
+                subtitle: Text([
+                  '${s['number']} · ${hm(wallTime(s['at'] as String))} · ${s['method']}',
+                  // Con «Todas» y varias sucursales, de cuál es cada venta.
+                  if (d['branch_id'] == null && BranchChips.parse(d['branches']).length > 1 && s['branch'] != null) '${s['branch']}',
+                ].join(' · ')),
                 trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                   Text(money(_n(s['total']), cur),
                       style: TextStyle(fontWeight: FontWeight.w800, decoration: s['status'] == 'anulada' ? TextDecoration.lineThrough : null)),
@@ -267,7 +287,17 @@ class _SaleDetailScreenState extends State<SaleDetailScreen> {
       const SizedBox(height: 12),
       Card(
         child: Column(children: [
-          ListTile(dense: true, leading: const Icon(Icons.payments_outlined), title: Text('${s['method']}')),
+          // Varios pagos o en otra moneda: cada uno en su moneda, con su equivalente y el cambio usado.
+          if (_payments(s).length > 1 || _payments(s).any((p) => p['currency'] != null))
+            for (final p in _payments(s))
+              ListTile(
+                dense: true,
+                leading: Icon(p['kind'] == 'vuelto' ? Icons.reply : Icons.payments_outlined),
+                title: Text('${p['kind'] == 'vuelto' ? 'Vuelto · ' : ''}${p['method']}: ${p['symbol']} ${_n(p['amount']).toStringAsFixed(2)}'),
+                subtitle: p['currency'] != null ? Text('= ${money(_n(p['base']), '${s['currency']}')} · ${p['rate_label']}') : null,
+              )
+          else
+            ListTile(dense: true, leading: const Icon(Icons.payments_outlined), title: Text('${s['method']}')),
           if (s['cash'] != null) ListTile(dense: true, leading: const Icon(Icons.point_of_sale), title: Text('${s['cash']}')),
           if (s['coupon'] != null) ListTile(dense: true, leading: const Icon(Icons.local_offer_outlined), title: Text('Cupón ${s['coupon']}')),
           if (_n(s['points_redeemed']) > 0) ListTile(dense: true, leading: const Icon(Icons.stars_outlined), title: Text('${_n(s['points_redeemed']).toInt()} puntos canjeados')),
@@ -275,4 +305,6 @@ class _SaleDetailScreenState extends State<SaleDetailScreen> {
       ),
     ];
   }
+
+  List<Map<String, dynamic>> _payments(Map<String, dynamic> s) => ((s['payments'] as List?) ?? const []).cast<Map<String, dynamic>>();
 }

@@ -190,4 +190,25 @@ void main() {
     expect(find.text('Bs 250.00'), findsOneWidget);
     expect(find.text('Bs 150.00'), findsOneWidget);
   });
+
+  testWidgets('mis comisiones: lo pendiente por moneda y cada comisión en su moneda', (tester) async {
+    final fake = serverFor()
+      ..on('GET /commissions', {
+        'currency': r'$',
+        'kpis': {'earned': 7, 'pending': 7, 'settled': 0, 'tips': 0},
+        'pending_by_currency': [
+          {'currency': null, 'symbol': r'$', 'amount': 5.63, 'base': 5.63, 'count': 3},
+          {'currency': 'VES', 'symbol': 'Bs.', 'amount': 50, 'base': 1.37, 'count': 1},
+        ],
+        'items': [
+          {'id': 1, 'date': '2026-12-04', 'sale': 'V-000001', 'concept': 'CORTE', 'base': 13.70, 'rate': '10 %', 'amount': 1.37,
+            'fx': {'currency': 'VES', 'symbol': 'Bs.', 'amount': 50}, 'pending': true, 'status': 'Pendiente', 'reversal': false},
+        ],
+      });
+    await start(tester, fake);
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Comisiones')));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$ 5.63 · Bs. 50.00'), findsOneWidget);
+    expect(find.text('Bs. 50.00'), findsOneWidget, reason: 'la comisión en Bs se muestra en Bs');
+  });
 }
