@@ -182,6 +182,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
             icon: Icon(_week ? Icons.view_day_outlined : Icons.view_week_outlined),
           ),
           IconButton(tooltip: 'Elegir fecha', onPressed: _pickDate, icon: const Icon(Icons.event_outlined)),
+          const NotificationButton(),
           const ProfileButton(),
         ],
       ),

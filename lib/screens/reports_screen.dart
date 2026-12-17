@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models.dart';
 import '../session.dart';
+import '../util/contact.dart';
 import '../util/format.dart';
 import '../widgets/branch_chips.dart';
 import '../widgets/common.dart';
 import 'analysis_screen.dart';
+import 'client_detail_screen.dart';
 import 'finance_report_screen.dart';
 import 'inventory_report_screen.dart';
 import 'profit_screen.dart';
@@ -197,6 +200,70 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
     }
   }
 
+  bool _exporting = false;
+
+  /// Pide un enlace de descarga (vence en minutos) y lo abre en el navegador,
+  /// que baja el .xlsx a «Descargas».
+  Future<void> _exportExcel() async {
+    setState(() => _exporting = true);
+    try {
+      final d = await context.read<Session>().api.get('/reports/export-link', {
+        'type': ?_type,
+        'from': ymd(_range.start),
+        'to': ymd(_range.end),
+        'branch_id': ?_branch?.toString(),
+      }) as Map<String, dynamic>;
+      final ok = await urlOpener(Uri.parse('${d['url']}'));
+      if (!mounted) return;
+      showMessage(context, ok ? 'Bajando ${d['name']}: se guarda en Descargas.' : 'No se pudo abrir el navegador para bajar el Excel.', error: !ok);
+    } catch (e) {
+      if (mounted) showMessage(context, errorText(e), error: true);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// Cliente en riesgo: llamarle, escribirle por WhatsApp (con el mensaje listo) o ver su ficha.
+  void _openContact(Map<String, dynamic> c) {
+    final phone = c['phone'] as String?;
+    final canSeeClient = context.read<Session>().me?.can('clients_view') ?? false;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('${c['name']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(phone ?? 'Sin teléfono registrado', style: TextStyle(color: Theme.of(sheet).colorScheme.onSurfaceVariant)),
+            if (phone != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Theme.of(sheet).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+                child: Text('${c['message']}', style: const TextStyle(fontSize: 13)),
+              ),
+              const SizedBox(height: 12),
+              ContactButtons(phone: phone, message: c['message'] as String?),
+            ],
+            if (canSeeClient) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => ClientDetailScreen(client: ClientInfo(id: (c['client_id'] as num).toInt(), name: '${c['name']}', phone: phone))));
+                },
+                icon: const Icon(Icons.person_outline),
+                label: const Text('Ver ficha del cliente'),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickRange() async {
     final picked = await showDateRangePicker(
       context: context,
@@ -221,7 +288,16 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
     final available = ((d?['available'] as List?) ?? const []).cast<Map<String, dynamic>>().where((t) => widget.types.contains(t['key'])).toList();
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(title: Text(widget.title), actions: [
+        if (d?['exportable'] == true)
+          IconButton(
+            tooltip: 'Bajar a Excel',
+            onPressed: _exporting ? null : _exportExcel,
+            icon: _exporting
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.file_download_outlined),
+          ),
+      ]),
       body: Column(children: [
         // Período
         SizedBox(
@@ -342,9 +418,41 @@ class _ReportViewScreenState extends State<ReportViewScreen> {
         const SizedBox(height: 16),
         Text('${t['title']}', style: const TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
-        _table(t, muted),
+        t['contacts'] is List ? _contactList(t, muted) : _table(t, muted),
       ],
     ]);
+  }
+
+  /// Tabla con personas (clientes en riesgo): una tarjeta por fila que abre
+  /// llamar / WhatsApp / ficha. El teléfono no se repite en el detalle.
+  Widget _contactList(Map<String, dynamic> t, Color muted) {
+    final head = ((t['head'] as List?) ?? const []).map((e) => '$e').toList();
+    final rows = ((t['rows'] as List?) ?? const []).map((r) => (r as List).map((e) => '${e ?? ''}').toList()).toList();
+    final contacts = (t['contacts'] as List).cast<Map<String, dynamic>>();
+    if (rows.isEmpty) {
+      return Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Nadie por ahora.', style: TextStyle(color: muted))));
+    }
+    final phoneCol = head.indexWhere((h) => h.toLowerCase().startsWith('tel'));
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        for (final (i, r) in rows.indexed) ...[
+          if (i > 0) const Divider(height: 1),
+          ListTile(
+            onTap: i < contacts.length ? () => _openContact(contacts[i]) : null,
+            title: Text(r.first, style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(
+              [for (var c = 1; c < r.length && c < head.length; c++) if (c != phoneCol) '${head[c]}: ${r[c]}'].join(' · '),
+              style: TextStyle(color: muted, fontSize: 12),
+            ),
+            trailing: i < contacts.length && contacts[i]['phone'] != null
+                ? const Icon(Icons.chat_outlined, color: Color(0xFF25D366))
+                : const Icon(Icons.chevron_right),
+          ),
+        ],
+      ]),
+    );
   }
 
   /// Tabla del reporte: primera columna flexible, el resto a la derecha.

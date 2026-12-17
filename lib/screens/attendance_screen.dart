@@ -100,6 +100,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               label: const Text('Mi horario'),
             ),
           const CashButton(),
+          const NotificationButton(),
           const ProfileButton(),
         ],
       ),

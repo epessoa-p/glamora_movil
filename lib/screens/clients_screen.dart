@@ -115,6 +115,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
               icon: const Icon(Icons.cake_outlined),
             ),
           const CashButton(),
+          const NotificationButton(),
           const ProfileButton(),
         ],
       ),

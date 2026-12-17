@@ -64,6 +64,39 @@ class Session extends ChangeNotifier {
   /// entre esas pantallas y se olvida al cambiar de salón o cerrar sesión.
   int? branchFilter;
 
+  /// Total del globo de la campanita: avisos del salón + novedades sin leer.
+  int notificationsCount = 0;
+
+  /// Vuelve a consultar la campanita. Devuelve la respuesta (o null sin red).
+  Future<Map<String, dynamic>?> refreshNotifications() async {
+    if (me == null) return null;
+    try {
+      final d = await api.get('/notifications') as Map<String, dynamic>;
+      if (me == null) return null;
+      setNotificationsCount((d['count'] as num?)?.toInt() ?? 0);
+      return d;
+    } on ApiException {
+      return null; // sin red: se conserva lo último conocido
+    }
+  }
+
+  void setNotificationsCount(int n) {
+    if (n == notificationsCount) return;
+    notificationsCount = n;
+    notifyListeners();
+  }
+
+  /// Marca las novedades como vistas y descuenta las que había sin leer.
+  Future<void> markUpdatesSeen(int unread) async {
+    try {
+      await api.post('/notifications/seen');
+      notificationsCount = (notificationsCount - unread).clamp(0, 1 << 30);
+      notifyListeners();
+    } on ApiException {
+      // Se volverá a intentar la próxima vez que se abran.
+    }
+  }
+
   /// Turnos de caja abiertos del salón (para el botón de caja de la cabecera).
   List<({int id, String name})> openCash = [];
 
@@ -147,7 +180,9 @@ class Session extends ChangeNotifier {
 
   Future<void> _loadMe() async {
     try {
-      me = Me.fromJson(await api.get('/me') as Map<String, dynamic>);
+      final meData = await api.get('/me') as Map<String, dynamic>;
+      me = Me.fromJson(meData);
+      notificationsCount = (meData['notifications_count'] as num?)?.toInt() ?? 0;
       api.companyId = me!.company.id;
       await store.write(_companyKey, '${me!.company.id}');
       error = null;
@@ -189,6 +224,7 @@ class Session extends ChangeNotifier {
     me = null;
     companies = [];
     openCash = [];
+    notificationsCount = 0;
     branchFilter = null;
     error = null;
     this.notice = notice;

@@ -152,7 +152,7 @@ class _HubScreenState extends State<HubScreen> {
             Text(widget.title),
             Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
           ]),
-          actions: const [CashButton(), ProfileButton()],
+          actions: const [CashButton(), NotificationButton(), ProfileButton()],
         ),
         body: IndexedStack(
           index: index,
